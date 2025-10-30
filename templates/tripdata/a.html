@@ -1,0 +1,268 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Trip Data — {{ name }} ({{ upazila }})</title>
+
+    <!-- DataTables + Bootstrap -->
+    <link href="https://cdn.datatables.net/1.13.6/css/dataTables.bootstrap5.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+
+    <script src="https://code.jquery.com/jquery-3.7.0.min.js"></script>
+    <script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
+    <script src="https://cdn.datatables.net/1.13.6/js/dataTables.bootstrap5.min.js"></script>
+
+    <style>
+        body { background: #f8f9fa; padding: 30px; }
+        h2, h3 { margin-top: 40px; color: #2c3e50; }
+        table.dataTable { font-size: 0.9rem; }
+        .combo-section { margin-top: 30px; padding: 18px; background: #fff; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); }
+        .combo-section h4 { color: #007bff; margin-bottom: 12px; }
+        .divider { border-bottom: 2px solid #dee2e6; margin: 20px 0; }
+        .table thead th { background-color: #007bff; color: #fff; cursor: pointer; }
+        .table { background: #fff; }
+        .alert { font-size: 1rem; }
+        .sort-btn { display: none; margin-bottom: 10px; }
+        .form-select { display: block; width: 100%; }
+        .order-panel { margin-bottom:10px; }
+        .order-row { margin-bottom:5px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Trip Data Analysis — {{ name }} ({{ upazila }})</h2>
+
+    {% if error %}
+        <div class="alert alert-danger mt-4">{{ error }}</div>
+    {% else %}
+
+        <!-- DRIVER-CENTRIC -->
+        <h3>Driver-centric Table (Most Bid Pickup Areas)</h3>
+        <div id="orderPanelDriver" class="order-panel"></div>
+        <button class="btn btn-primary sort-btn" id="sortDriver">Sort Driver Table</button>
+        <table id="driverTable" class="table table-striped table-bordered table-sm w-100"></table>
+
+        <div class="divider"></div>
+
+        <!-- PICKUP-CENTRIC -->
+        <h3>Pickup-centric Table (Driver Origins)</h3>
+        <div id="orderPanelPickup" class="order-panel"></div>
+        <button class="btn btn-primary sort-btn" id="sortPickup">Sort Pickup Table</button>
+        <table id="pickupTable" class="table table-striped table-bordered table-sm w-100"></table>
+
+        {% if type_tables %}
+            <!-- Dropdown filters -->
+            <div class="row mt-4 mb-4">
+                <div class="col-md-6">
+                    <label for="filterTripType" class="form-label">Filter by Trip Type</label>
+                    <select id="filterTripType" class="form-select">
+                        <option value="all" selected>All Trip Types</option>
+                    </select>
+                </div>
+                <div class="col-md-6">
+                    <label for="filterCarType" class="form-label">Filter by Car Type</label>
+                    <select id="filterCarType" class="form-select">
+                        <option value="all" selected>All Car Types</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="divider"></div>
+            <h3>Trip Type + Car Type Breakdown</h3>
+
+            {% for combo in type_tables %}
+                <div class="combo-section"
+                     data-trip-type="{{ combo.trip_type }}"
+                     data-car-type="{{ combo.car_type }}">
+
+                    <h4>{{ combo.trip_type }} — {{ combo.car_type }}</h4>
+
+                    <!-- DRIVER COMBO -->
+                    <h5>Driver-centric Table (Most Bid Pickup Areas)</h5>
+                    <div id="orderPanelDriverCombo_{{ forloop.counter }}" class="order-panel"></div>
+                    <button class="btn btn-primary sort-btn" id="sortDriverCombo_{{ forloop.counter }}">Sort Driver Combo</button>
+                    <table id="driverCombo_{{ forloop.counter }}" class="table table-bordered table-sm mb-4 w-100"></table>
+
+                    <!-- PICKUP COMBO -->
+                    <h5>Pickup-centric Table (Driver Origins)</h5>
+                    <div id="orderPanelPickupCombo_{{ forloop.counter }}" class="order-panel"></div>
+                    <button class="btn btn-primary sort-btn" id="sortPickupCombo_{{ forloop.counter }}">Sort Pickup Combo</button>
+                    <table id="pickupCombo_{{ forloop.counter }}" class="table table-bordered table-sm w-100"></table>
+                </div>
+            {% endfor %}
+        {% endif %}
+    {% endif %}
+</div>
+
+<script>
+$(document).ready(function() {
+    {% if not error %}
+
+    const driverData = {{ driver_table_json|safe }};
+    const pickupData = {{ pickup_table_json|safe }};
+    const typeTables = [
+        {% for combo in type_tables %}
+        {
+            trip_type: "{{ combo.trip_type }}",
+            car_type: "{{ combo.car_type }}",
+            driver_data: {{ combo.driver_data|safe }},
+            pickup_data: {{ combo.pickup_data|safe }}
+        }{% if not forloop.last %},{% endif %}
+        {% endfor %}
+    ];
+
+    const colors = ["#ffc107","#fd7e14","#20c997","#0dcaf0","#6610f2","#6f42c1"];
+
+    function createLockTableWithSeparateOrderPanel(tableId, columns, data, sortButtonId, orderPanelId, defaultSortColumn=null){
+        const dtOptions = { data:data, columns:columns, pageLength:10, lengthChange:false, ordering:false };
+        if(defaultSortColumn !== null){
+            dtOptions.order = [[defaultSortColumn,'desc']];
+            dtOptions.ordering = true;
+        }
+
+        const dt = $(tableId).DataTable(dtOptions);
+        let lockedCols = [];
+
+        function updatePanelAndColors(){
+            const panel = $('#'+orderPanelId);
+            panel.empty();
+            $(tableId+' thead th').css('background-color','#007bff');
+
+            lockedCols.forEach((col,i)=>{
+                $(dt.column(col.colIndex).header()).css('background-color', colors[i%colors.length]);
+                panel.append(`
+                    <div class="order-row" data-col-index="${col.colIndex}">
+                        ${col.title}:
+                        <select class="form-select form-select-sm order-selector" style="width:120px; display:inline-block;">
+                            <option value="asc" ${col.dir==='asc'?'selected':''}>Ascending</option>
+                            <option value="desc" ${col.dir==='desc'?'selected':''}>Descending</option>
+                        </select>
+                    </div>
+                `);
+            });
+
+            if(lockedCols.length>0){ $('#'+sortButtonId).show(); }
+            else { $('#'+sortButtonId).hide(); }
+        }
+
+        // HEADER CLICK: lock/unlock column
+        $(tableId+' thead').on('click','th',function(){
+            const colIndex = dt.column(this).index();
+            const colTitle = $(this).text();
+            const idx = lockedCols.findIndex(c=>c.colIndex===colIndex);
+
+            if(idx===-1){
+                lockedCols.push({colIndex,title:colTitle,dir:'desc'});
+                dt.order([[colIndex,'desc']]).draw(); // default largest first
+            } else {
+                lockedCols.splice(idx,1);
+            }
+
+            updatePanelAndColors();
+        });
+
+        // SORT BUTTON CLICK
+        $('#'+sortButtonId).on('click',function(){
+            $('#'+orderPanelId+' .order-row').each(function(){
+                const colIndex = $(this).data('col-index');
+                const dir = $(this).find('select').val();
+                const col = lockedCols.find(c=>c.colIndex==colIndex);
+                if(col) col.dir = dir;
+            });
+            const orderArray = lockedCols.map(c=>[c.colIndex,c.dir]);
+            dt.order(orderArray).draw();
+        });
+
+        return dt;
+    }
+
+    // MAIN TABLES
+    createLockTableWithSeparateOrderPanel('#driverTable', [
+        { title: "Order", data: "order" },
+        { title: "Pickup District", data: "pickup_district" },
+        { title: "Pickup Upazila", data: "pickup_upazila" },
+        { title: "Bid Count", data: "bid_count" },
+        { title: "Unique Drivers", data: "unique_drivers" },
+        { title: "Total Unique Drivers (Driver Upazila)", data: "total_unique_driver_from_upazila" }
+    ], driverData, 'sortDriver', 'orderPanelDriver', 3);
+
+    createLockTableWithSeparateOrderPanel('#pickupTable', [
+        { title: "Order", data: "order" },
+        { title: "Pickup District", data: "pickup_district" },
+        { title: "Pickup Upazila", data: "pickup_upazila" },
+        { title: "Driver District", data: "driver_district" },
+        { title: "Driver Upazila", data: "driver_upazila" },
+        { title: "Bid Count", data: "bid_count" },
+        { title: "Unique Drivers", data: "unique_drivers" },
+        { title: "Total Unique Drivers (Driver Upazila)", data: "total_unique_driver_from_upazila" },
+        { title: "Total Unique Drivers (Driver Upazila, Car Type)", data: "total_unique_driver_from_upazila_car" }  // NEW
+    ], pickupData, 'sortPickup', 'orderPanelPickup', 5);
+
+    // COMBO TABLES
+    const tripTypeSet = new Set();
+    const carTypeSet = new Set();
+
+    typeTables.forEach((combo,index)=>{
+        tripTypeSet.add(combo.trip_type);
+        carTypeSet.add(combo.car_type);
+
+        const driverCols = [
+            { title: "Order", data: "order" },
+            { title: "Pickup District", data: "pickup_district" },
+            { title: "Pickup Upazila", data: "pickup_upazila" },
+            { title: "Bid Count", data: "bid_count" },
+            { title: "Unique Drivers", data: "unique_drivers" },
+            { title: "Total Unique Drivers (Driver Upazila)", data: "total_unique_driver_from_upazila" },
+            { title: "Trip Type", data: null, render: ()=>combo.trip_type },
+            { title: "Car Type", data: null, render: ()=>combo.car_type }
+        ];
+
+        const pickupCols = [
+            { title: "Order", data: "order" },
+            { title: "Pickup District", data: "pickup_district" },
+            { title: "Pickup Upazila", data: "pickup_upazila" },
+            { title: "Driver District", data: "driver_district" },
+            { title: "Driver Upazila", data: "driver_upazila" },
+            { title: "Bid Count", data: "bid_count" },
+            { title: "Unique Drivers", data: "unique_drivers" },
+            { title: "Total Unique Drivers (Driver Upazila)", data: "total_unique_driver_from_upazila" },
+            { title: "Total Unique Drivers (Driver Upazila, Car Type)", data: "total_unique_driver_from_upazila_car" }, // NEW
+            { title: "Trip Type", data: null, render: ()=>combo.trip_type },
+            { title: "Car Type", data: null, render: ()=>combo.car_type }
+        ];
+
+        createLockTableWithSeparateOrderPanel('#driverCombo_'+(index+1), driverCols, combo.driver_data, 'sortDriverCombo_'+(index+1), 'orderPanelDriverCombo_'+(index+1), 3);
+        createLockTableWithSeparateOrderPanel('#pickupCombo_'+(index+1), pickupCols, combo.pickup_data, 'sortPickupCombo_'+(index+1), 'orderPanelPickupCombo_'+(index+1), 5);
+    });
+
+    // FILTER DROPDOWNS
+    const filterTrip = $('#filterTripType');
+    const filterCar = $('#filterCarType');
+    Array.from(tripTypeSet).sort().forEach(t=>filterTrip.append(`<option value="${t}">${t}</option>`));
+    Array.from(carTypeSet).sort().forEach(c=>filterCar.append(`<option value="${c}">${c}</option>`));
+
+    function filterComboTables(){
+        const selectedTripType = filterTrip.val();
+        const selectedCarType = filterCar.val();
+
+        $('.combo-section').each(function(){
+            const tripType = $(this).data('trip-type');
+            const carType = $(this).data('car-type');
+            $(this).toggle(
+                (selectedTripType==='all'||selectedTripType===tripType) &&
+                (selectedCarType==='all'||selectedCarType===carType)
+            );
+        });
+    }
+
+    filterTrip.add(filterCar).on('change', filterComboTables);
+    filterComboTables();
+
+    {% endif %}
+});
+</script>
+
+</body>
+</html>

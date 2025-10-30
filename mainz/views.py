@@ -70,7 +70,7 @@ def daily_report_view(request, name):
 
     trip_cols = [
         'customer_phone_no', 'fare', 'trip_status', 'cancelled_by',
-        'created_at', 'car_type', 'no_of_bids',
+        'created_at', 'car_type_y', 'no_of_bids',
         'customer_created_at', 'customer_no_of_trips', 'pickup_div',
         'pickup_lat', 'pickup_long'  # ✅ Added coordinate columns for mapping
     ]
@@ -545,6 +545,7 @@ def non_confirmed_live5min_flagged_view(request, name):
     })
 
 
+
 import os
 import json
 import pandas as pd
@@ -556,9 +557,10 @@ from django.shortcuts import render
 from django.contrib.auth.decorators import login_required
 from .models import TripDataUpload
 
+
 @login_required
 def algorithm_view(request, name, upazila):
-    # === Load files ===
+    # === Load required files ===
     required_types = ['Location', 'Bid', 'Trip', 'Driver']
     files = {}
     for ftype in required_types:
@@ -570,6 +572,7 @@ def algorithm_view(request, name, upazila):
         )
         if file_obj:
             files[ftype] = file_obj
+
     missing = [ft for ft in required_types if ft not in files]
     if missing:
         return render(request, 'tripdata/algorithm.html', {
@@ -584,24 +587,42 @@ def algorithm_view(request, name, upazila):
         return df.dropna(how='all')
 
     loc_df = clean_excel(files['Location'].file.path)
-    bid_df = clean_excel(files['Bid'].file.path)
-    trip_df = clean_excel(files['Trip'].file.path)
-    driver_df = clean_excel(files['Driver'].file.path)
+    loc_df = loc_df.applymap(lambda x: ''.join(str(x).split()) if pd.notnull(x) else x)
 
-    # Ensure pickup coords exist
+    bid_df = clean_excel(files['Bid'].file.path)
+    bid_df = bid_df.applymap(lambda x: ''.join(str(x).split()) if pd.notnull(x) else x)
+
+    trip_df = clean_excel(files['Trip'].file.path)
+    trip_df = trip_df.applymap(lambda x: ''.join(str(x).split()) if pd.notnull(x) else x)
+
+    driver_df = clean_excel(files['Driver'].file.path)
+    driver_df = driver_df.applymap(lambda x: ''.join(str(x).split()) if pd.notnull(x) else x)
+
+    # === Ensure pickup coords exist ===
     for col in ['pickup_lat', 'pickup_long']:
         if col not in trip_df.columns:
             trip_df[col] = None
 
-    # --- Merge Trip + Bid ---
+    # === Merge Trip + Bid ===
+    possible_car_cols = [c for c in trip_df.columns if 'car_type' in c]
+    trip_cols_found = ['booking_id', 'pickup_lat', 'pickup_long']
+    if possible_car_cols:
+        trip_cols_found.append(possible_car_cols[0])  # car_type_x
+
     trip_bid_df = pd.merge(
         bid_df,
-        trip_df[['booking_id', 'pickup_lat', 'pickup_long']],
+        trip_df[trip_cols_found],
         on='booking_id',
         how='left'
     )
 
-    # --- Merge Driver + Location ---
+    # Preserve your original car_type logic exactly
+    trip_bid_df['car_type'] = trip_bid_df['car_type_y'] if 'car_type_y' in trip_bid_df.columns else None
+    if possible_car_cols:
+        trip_bid_df['car_type'] = trip_bid_df[possible_car_cols[0]]
+    car_col = possible_car_cols[0] if possible_car_cols else None
+
+    # === Merge Driver + Location ===
     merged_driver_loc = pd.merge(
         driver_df,
         loc_df,
@@ -611,17 +632,26 @@ def algorithm_view(request, name, upazila):
     )
     merged_driver_loc.rename(columns={'lat': 'driver_lat', 'long': 'driver_long'}, inplace=True)
 
-    # --- Merge Trip+Bid with Driver+Location ---
+    # === Merge Trip+Bid with Driver+Location ===
+    driver_phone_col = next((c for c in bid_df.columns if 'driver' in c and 'phone' in c), None)
+    if not driver_phone_col:
+        return render(request, 'tripdata/algorithm.html', {
+            'error': "Couldn't find 'driver_phone_no' column in Bid file."
+        })
+
     merged_final = pd.merge(
         trip_bid_df,
         merged_driver_loc,
-        left_on='driver_phone_no',
+        left_on=driver_phone_col,
         right_on='mobile',
         how='left'
     )
 
-    # Keep relevant columns
-    filtered_df = merged_final[['booking_id', 'mobile', 'driver_lat', 'driver_long', 'pickup_lat', 'pickup_long']].copy()
+    # === Keep relevant columns ===
+    cols_to_keep = ['booking_id', 'mobile', 'driver_lat', 'driver_long', 'pickup_lat', 'pickup_long']
+    if car_col:
+        cols_to_keep.append('car_type')
+    filtered_df = merged_final[cols_to_keep].copy()
 
     # === Load loc.json and build spatial index ===
     loc_file_path = os.path.join(settings.BASE_DIR, 'loc.json')
@@ -645,7 +675,7 @@ def algorithm_view(request, name, upazila):
             return {"district": "", "upazila": ""}
         try:
             point = Point(float(lon), float(lat))
-        except ValueError:
+        except (ValueError, TypeError):
             return {"district": "", "upazila": ""}
         for pos in idx.intersection((point.x, point.y, point.x, point.y)):
             geom, props = features[pos]
@@ -672,53 +702,159 @@ def algorithm_view(request, name, upazila):
     if mapped_df.empty:
         return render(request, 'tripdata/algorithm.html', {'error': 'No valid mapped coordinates found.'})
 
-    # === Normalize UTM upazila parameter ===
+    # === Normalize upazila names ===
     utm_upazila_norm = upazila.strip().replace(" ", "").lower()
     mapped_df['driver_upazila_norm'] = mapped_df['driver_upazila'].astype(str).str.strip().str.replace(" ", "").str.lower()
     mapped_df['pickup_upazila_norm'] = mapped_df['pickup_upazila'].astype(str).str.strip().str.replace(" ", "").str.lower()
 
-    # ===========================================================
-    # 1️⃣ Driver-centric table
-    # ===========================================================
+    # === Validate drivers against Bid file before counting ===
+    valid_drivers = set(bid_df[driver_phone_col].dropna().astype(str).unique())
+    mapped_df = mapped_df[mapped_df['mobile'].astype(str).isin(valid_drivers)]
+
+    # === Global Driver-centric Table ===
     driver_df_filtered = mapped_df[mapped_df['driver_upazila_norm'] == utm_upazila_norm]
     driver_total_unique = driver_df_filtered['mobile'].nunique()
     driver_group = (
-        driver_df_filtered
-        .groupby(['pickup_district', 'pickup_upazila'])
+        driver_df_filtered.groupby(['pickup_district', 'pickup_upazila'])
         .agg(
             bid_count=('booking_id', 'count'),
             unique_drivers=('mobile', 'nunique')
         )
         .reset_index()
     )
-    driver_group['total_unique_drivers'] = driver_total_unique
-    driver_max_df = driver_group.sort_values(by=['unique_drivers', 'bid_count'], ascending=[False, False])
-    driver_max_df['order'] = range(1, len(driver_max_df) + 1)
+    driver_group['total_unique_drivers'] = int(driver_total_unique)
+    driver_group = driver_group.sort_values(by=['unique_drivers', 'bid_count'], ascending=[False, False])
+    driver_group['order'] = range(1, len(driver_group) + 1)
 
-    # ===========================================================
-    # 2️⃣ Pickup-centric table
-    # ===========================================================
+    # === Global Pickup-centric Table ===
     pickup_df_filtered = mapped_df[mapped_df['pickup_upazila_norm'] == utm_upazila_norm]
-    pickup_total_unique = pickup_df_filtered['mobile'].nunique()
+    zone_wise_unique_drivers = mapped_df.groupby('driver_upazila')['mobile'].nunique().to_dict()
+
     pickup_group = (
-        pickup_df_filtered
-        .groupby(['pickup_district', 'pickup_upazila', 'driver_district', 'driver_upazila'])
+        pickup_df_filtered.groupby(['pickup_district', 'pickup_upazila', 'driver_district', 'driver_upazila'])
         .agg(
             bid_count=('booking_id', 'count'),
-            unique_drivers=('mobile', 'nunique')
+            unique_drivers=('mobile', 'nunique')  # new column for unique drivers
         )
         .reset_index()
     )
-    pickup_group['total_unique_drivers'] = pickup_total_unique
-    pickup_max_df = pickup_group.sort_values(by=['unique_drivers', 'bid_count'], ascending=[False, False])
-    pickup_max_df['order'] = range(1, len(pickup_max_df) + 1)
 
-    driver_table_json = driver_max_df.to_json(orient='records', force_ascii=False)
-    pickup_table_json = pickup_max_df.to_json(orient='records', force_ascii=False)
+    pickup_group['zone_wise_unique_drivers'] = pickup_group['driver_upazila'].map(zone_wise_unique_drivers)
+    pickup_total_unique = pickup_df_filtered['mobile'].nunique()
+    pickup_group['total_unique_drivers'] = int(pickup_total_unique)
 
+    pickup_group = pickup_group.sort_values(
+        by=['zone_wise_unique_drivers', 'bid_count'],
+        ascending=[False, False]
+    )
+    pickup_group['order'] = range(1, len(pickup_group) + 1)
+
+    print("Columns in mapped_df:")
+    print(mapped_df.columns.tolist())
+
+    # === Filter Pallabi drivers ===
+  # Filter mapped_df for Pallabi drivers
+    # 1️⃣ Filter mapped_df for Pallabi drivers
+    pallabi_df = mapped_df[mapped_df['driver_upazila_norm'] == 'pallabi']
+
+    # 2️⃣ Count unique drivers per car_type in Pallabi
+    pallabi_zone_wise = (
+        pallabi_df.groupby(['driver_upazila', 'car_type'])['mobile']
+        .nunique()
+        .reset_index()
+    )
+    # Add combined key
+    pallabi_zone_wise['driver_upazila_car_type'] = (
+        pallabi_zone_wise['driver_upazila'] + "_" + pallabi_zone_wise['car_type'].astype(str)
+    )
+
+    # 3️⃣ Get the set of driver phones in Bid
+    driver_phone_col = next((c for c in bid_df.columns if 'driver' in c.lower() and 'phone' in c.lower()), None)
+    if driver_phone_col is None:
+        raise ValueError("Driver phone column not found in bid_df")
+
+    bid_driver_set = set(bid_df[driver_phone_col].dropna().astype(str))
+
+    # 4️⃣ Check which Pallabi drivers are NOT in bid_df
+    pallabi_df['in_bid'] = pallabi_df['mobile'].astype(str).isin(bid_driver_set)
+
+    # 5️⃣ Count unique drivers per car_type, including how many are missing in bid
+    missing_drivers_summary = (
+        pallabi_df.groupby(['driver_upazila', 'car_type'])
+        .agg(
+            total_unique_drivers=('mobile', 'nunique'),
+            missing_in_bid=('in_bid', lambda x: (~x).sum())
+        )
+        .reset_index()
+    )
+    # Add combined key
+    missing_drivers_summary['driver_upazila_car_type'] = (
+        missing_drivers_summary['driver_upazila'] + "_" + missing_drivers_summary['car_type'].astype(str)
+    )
+
+    # 6️⃣ Print
+    print("Pallabi drivers per car type and missing in Bid:")
+    print(missing_drivers_summary[['driver_upazila', 'car_type', 'total_unique_drivers', 'missing_in_bid', 'driver_upazila_car_type']])
+
+    # === Car Type Tables (unchanged) ===
+    car_type_values = mapped_df['car_type'].dropna().unique()
+    car_type_tables = []
+
+    for ctype in car_type_values:
+        df_ct = mapped_df[mapped_df['car_type'] == ctype]
+
+        driver_df_ct = df_ct[df_ct['driver_upazila_norm'] == utm_upazila_norm]
+        driver_total_unique_ct = driver_df_ct['mobile'].nunique()
+        driver_group_ct = (
+            driver_df_ct.groupby(['pickup_district', 'pickup_upazila'])
+            .agg(
+                bid_count=('booking_id', 'count'),
+                unique_drivers=('mobile', 'nunique')
+            )
+            .reset_index()
+        )
+        driver_group_ct['total_unique_drivers'] = int(driver_total_unique_ct)
+        driver_group_ct = driver_group_ct.sort_values(by=['unique_drivers', 'bid_count'], ascending=[False, False])
+        driver_group_ct['order'] = range(1, len(driver_group_ct) + 1)
+
+        pickup_df_ct = df_ct[df_ct['pickup_upazila_norm'] == utm_upazila_norm]
+        zone_wise_unique_drivers_ct = df_ct.groupby('driver_upazila')['mobile'].nunique().to_dict()
+
+        pickup_group_ct = (
+            pickup_df_ct.groupby(['pickup_district', 'pickup_upazila', 'driver_district', 'driver_upazila'])
+            .agg(
+                bid_count=('booking_id', 'count'),
+                unique_drivers=('mobile', 'nunique')  # new column for unique drivers
+            )
+            .reset_index()
+        )
+
+        pickup_group_ct['zone_wise_unique_drivers'] = pickup_group_ct['driver_upazila'].map(zone_wise_unique_drivers_ct)
+        pickup_total_unique_ct = pickup_df_ct['mobile'].nunique()
+        pickup_group_ct['total_unique_drivers'] = int(pickup_total_unique_ct)
+
+        pickup_group_ct = pickup_group_ct.sort_values(
+            by=['zone_wise_unique_drivers', 'bid_count'],
+            ascending=[False, False]
+        )
+        pickup_group_ct['order'] = range(1, len(pickup_group_ct) + 1)
+
+
+        car_type_tables.append({
+            'car_type': ctype,
+            'driver_data': driver_group_ct.to_dict('records'),
+            'pickup_data': pickup_group_ct.to_dict('records')
+        })
+
+    # === Convert to JSON ===
+    driver_table_json = driver_group.to_json(orient='records', force_ascii=False)
+    pickup_table_json = pickup_group.to_json(orient='records', force_ascii=False)
+
+    # === Render ===
     return render(request, 'tripdata/algorithm.html', {
         'driver_table_json': driver_table_json,
         'pickup_table_json': pickup_table_json,
+        'car_type_tables': car_type_tables,
         'upazila': upazila,
         'name': name,
     })
