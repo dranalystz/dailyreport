@@ -1,0 +1,1308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Trip Analytics Dashboard</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="https://cdn.datatables.net/1.13.6/css/jquery.dataTables.min.css">
+    <style>
+        .analysis-card{cursor:pointer;transition:all .3s ease;border-left:4px solid #0d6efd}
+        .analysis-card:hover{transform:translateY(-5px);box-shadow:0 8px 16px rgba(0,0,0,.2);border-left-color:#0a58ca}
+        .metric-value{font-size:2rem;font-weight:bold;color:#0d6efd}
+        .back-btn{position:fixed;top:20px;left:20px;z-index:1000}
+        #detailView{display:none}
+        .clickable-row{cursor:pointer}
+        .clickable-row:hover,table.dataTable tbody tr:hover{background-color:#e7f3ff!important}
+        table.dataTable tbody td{cursor:pointer}
+        .breadcrumb-nav{background-color:#f8f9fa;padding:10px 15px;border-radius:5px;margin-bottom:20px}
+    .column-toggle-container{
+    background-color:#f8f9fa;
+    padding:15px;
+    border-radius:5px;
+    margin-bottom:20px;
+    max-height:400px;
+    overflow-y:auto;
+}
+.column-toggle-header{
+    font-weight:bold;
+    margin-bottom:10px;
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+}
+.column-toggle-grid{
+    display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(250px,1fr));
+    gap:8px;
+}
+.column-toggle-item{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    padding:4px 8px;
+    border-radius:4px;
+    transition:background-color .2s;
+}
+.column-toggle-item:hover{
+    background-color:#e9ecef;
+}
+.column-toggle-item input[type="checkbox"]{
+    cursor:pointer;
+}
+.column-toggle-item label{
+    cursor:pointer;
+    margin:0;
+    user-select:none;
+}
+.toggle-controls{
+    display:flex;
+    gap:10px;
+}
+.toggle-controls button{
+    padding:4px 12px;
+    font-size:0.875rem;
+}
+
+    </style>
+</head>
+<body>
+    <div class="container-fluid mt-4">
+        <button class="btn btn-secondary back-btn" id="backBtn" style="display:none;">← Back</button>
+        <div id="dashboardView">
+            <h2 class="mb-4">Trip Analytics Dashboard — {{ name }} ({{ upazila }})</h2>
+            <div class="row g-4">
+                <div class="col-md-12">
+                    <div class="card analysis-card h-100" onclick="showAnalysis('driversNeeded')">
+                        <div class="card-body">
+                            <h5 class="card-title">📊 Drivers Needed by Area</h5>
+                            <p class="card-text">Identify required drivers for each area based on trip volume per car type</p>
+                            <div class="metric-value" id="metric1">-</div>
+                            <small class="text-muted">Total Car Types</small>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div id="detailView">
+            <div class="breadcrumb-nav">
+                <nav aria-label="breadcrumb">
+                    <ol class="breadcrumb mb-0" id="breadcrumb">
+                        <li class="breadcrumb-item"><a href="#" onclick="backToDashboard()">Dashboard</a></li>
+                    </ol>
+                </nav>
+            </div>
+            <div id="columnToggleContainer" class="column-toggle-container" style="display:none;">
+    <div class="column-toggle-header">
+        <span>Show/Hide Columns</span>
+        <div class="toggle-controls">
+            <button class="btn btn-sm btn-primary" onclick="toggleAllColumns(true)">Show All</button>
+            <button class="btn btn-sm btn-secondary" onclick="toggleAllColumns(false)">Hide All</button>
+            <button class="btn btn-sm btn-success" onclick="toggleDefaultColumns()">Default View</button>
+        </div>
+    </div>
+    <div id="columnToggles" class="column-toggle-grid"></div>
+</div>
+            <h3 id="detailTitle" class="mb-4"></h3>
+            <div id="singleTableView">
+                <div class="card">
+                    <div class="card-body">
+                        <div class="table-responsive">
+                            <table id="detailTable" class="table table-bordered table-striped display" style="width:100%"></table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <script src="https://code.jquery.com/jquery-3.7.0.min.js"></script>
+    <script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
+    <script>
+        var reportData={{ report_json|safe }},currentTable=null,navigationStack=[],columnVisibility={};
+        reportData.forEach(r=>{if(r.confirmed_driver_phone_no)r.confirmed_driver_phone_no=parseInt(r.confirmed_driver_phone_no);if(r.bid_driver_phone_no)r.bid_driver_phone_no=parseInt(r.bid_driver_phone_no);r.bid_minute=parseFloat(r.bid_minute)});
+        function getUTM(){const u=new URLSearchParams(window.location.search);return{source:u.get('utm_source')||'',medium:u.get('utm_medium')||'',campaign:u.get('utm_campaign')||'',content:u.get('utm_content')||'',term:u.get('utm_term')||''}}
+        function setUTM(p){const u=new URL(window.location);if(p.source)u.searchParams.set('utm_source',p.source);if(p.medium)u.searchParams.set('utm_medium',p.medium);if(p.campaign)u.searchParams.set('utm_campaign',p.campaign);if(p.content)u.searchParams.set('utm_content',p.content);if(p.term)u.searchParams.set('utm_term',p.term);window.history.pushState({},'',u)}
+        function clearUTM(){const u=new URL(window.location);u.searchParams.delete('utm_source');u.searchParams.delete('utm_medium');u.searchParams.delete('utm_campaign');u.searchParams.delete('utm_content');u.searchParams.delete('utm_term');window.history.pushState({},'',u)}
+        function handleUTM(utm){if(utm.source==='analysis'&&utm.campaign==='driversNeeded'){showAnalysis('driversNeeded');if(utm.content&&utm.medium==='cartype'){setTimeout(()=>{const s=getSummary(),r=s.find(x=>x.car_type===utm.content);if(r)drillCarType(r)},500)}else if(utm.content&&utm.medium==='division'){setTimeout(()=>{const s=getSummary(),cr=s.find(x=>x.car_type===utm.content);if(cr){drillCarType(cr);setTimeout(()=>{const dd=getDivisions(utm.content),dr=dd.find(x=>x.route===utm.term);if(dr)drillDivision(dr,utm.content)},500)}},500)}else if(utm.content&&utm.medium==='kmscale'){setTimeout(()=>{const s=getSummary(),cr=s.find(x=>x.car_type===utm.content);if(cr){drillCarType(cr);const p=utm.term.split('|');if(p.length>=2){const div=p[0],km=p[1];setTimeout(()=>{const dd=getDivisions(utm.content),dr=dd.find(x=>x.route===div);if(dr){drillDivision(dr,utm.content);setTimeout(()=>{const kd=getKmScales(utm.content,div),kr=kd.find(x=>x.km_scale===km);if(kr)drillKmScale(kr,utm.content,div)},500)}},500)}}},500)}else if(utm.content&&utm.medium==='driver'){setTimeout(()=>{const s=getSummary(),cr=s.find(x=>x.car_type===utm.content);if(cr){drillCarType(cr);const p=utm.term.split('|');if(p.length>=3){const div=p[0],km=p[1],dp=p[2];setTimeout(()=>{const dd=getDivisions(utm.content),dr=dd.find(x=>x.route===div);if(dr){drillDivision(dr,utm.content);setTimeout(()=>{const kd=getKmScales(utm.content,div),kr=kd.find(x=>x.km_scale===km);if(kr){drillKmScale(kr,utm.content,div);setTimeout(()=>{const drd=getDrivers(utm.content,div,km),drr=drd.find(x=>x.driver_phone===dp);if(drr)drillDriver(drr,utm.content,div,km)},500)}},500)}},500)}}},500)}}}
+        function updateMetrics(){$('#metric1').text(getSummary().length)}
+
+function getSummary() {
+    const c = {};
+
+    reportData.forEach(r => {
+        const car = r.car_type || 'Unknown',
+              b = r.booking_id,
+              d = String(r.bid_driver_phone_no || '').trim(),
+              cf = String(r.confirmed_driver_phone_no || '').trim();
+
+        if (!c[car]) c[car] = {
+            trips: new Set(),
+            driverBids: {},
+            totalBids: 0,
+            confirmedTrips: new Set(),
+            standardFare: new Set(),
+            standardFare5: new Set(),
+            confirmedStandardFare: new Set(),
+            confirmedStandardFare5: new Set(),
+            bids5min: new Set()
+        };
+
+        c[car].trips.add(b);
+        c[car].totalBids++;
+
+        if (d) {
+            if (!c[car].driverBids[d]) c[car].driverBids[d] = 0;
+            c[car].driverBids[d]++;
+        }
+
+        if (d && d === cf) c[car].confirmedTrips.add(b);
+        if (r.is_below_sfq == 1) c[car].standardFare.add(b);
+        if (r.is_below_sfq == 1 && r.bid_minute < 6) c[car].standardFare5.add(b);
+        if (d && d === cf && r.is_below_sfq == 1) c[car].confirmedStandardFare.add(b);
+        if (d && d === cf && r.is_below_sfq == 1 && r.bid_minute < 6) c[car].confirmedStandardFare5.add(b);
+        if (r.bid_minute < 6) c[car].bids5min.add(b);
+    });
+
+    return Object.keys(c).map(car => {
+        const d = c[car];
+        const a = Object.keys(d.driverBids).filter(x => d.driverBids[x] >= 10).length;
+
+        //--------------------------
+        // REPEAT CUSTOMERS
+        //--------------------------
+        const repeatBookingIds = Array.from(d.trips).filter(bid => {
+            const trip = reportData.find(r => r.booking_id === bid);
+            return parseInt(trip?.customer_no_of_trips || 0) > 0;
+        });
+
+        const repeat_2plus_bids_bookingIds = repeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid);
+            return trips.filter(r => r.bid_minute < 6).length >= 2;
+        });
+
+        let repeat_standardFare = 0;
+        let repeat_standardFare_confirmed = 0;
+        let repeat_overall_confirmed = 0;
+
+        repeat_2plus_bids_bookingIds.forEach(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid);
+            if (trips.some(r => r.is_below_sfq == 1)) repeat_standardFare++;
+            if (trips.some(r => r.is_below_sfq == 1 && r.bid_driver_phone_no == r.confirmed_driver_phone_no))
+                repeat_standardFare_confirmed++;
+            if (trips.some(r => r.bid_driver_phone_no == r.confirmed_driver_phone_no))
+                repeat_overall_confirmed++;
+        });
+
+        // NEW: Standard Fare Trips derived from total trips
+        const repeat_standardFare_trip_count = repeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid);
+            return trips.some(r => r.is_below_sfq == 1);
+        }).length;
+
+        const repeat_standardFare_confirmed_trip_count = repeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid);
+            return trips.some(r =>
+                r.is_below_sfq == 1 && r.bid_driver_phone_no == r.confirmed_driver_phone_no
+            );
+        }).length;
+
+        const pct_repeat =
+            repeat_standardFare > 0
+            ? Math.round((repeat_standardFare_confirmed / repeat_standardFare) * 100)
+            : 0;
+
+        const expected_confirmation_repeat =
+            Math.ceil(repeatBookingIds.length * (pct_repeat / 100) * 1.1) || 0;
+
+        const drivers_needed_repeat_customer = expected_confirmation_repeat;
+
+        //--------------------------
+        // NON-REPEAT CUSTOMERS
+        //--------------------------
+        const nonRepeatBookingIds = Array.from(d.trips).filter(bid => {
+            const trip = reportData.find(r => r.booking_id === bid);
+            const t = trip?.customer_no_of_trips;
+            return t === 0 || t === null || t === '';
+        });
+
+        const non_repeat_2plus_bids_bookingIds = nonRepeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid);
+            return trips.filter(r => r.bid_minute < 6).length >= 2;
+        });
+
+        let non_repeat_standardFare = 0;
+        let non_repeat_standardFare_confirmed = 0;
+        let non_repeat_overall_confirmed = 0;
+
+        non_repeat_2plus_bids_bookingIds.forEach(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid);
+            if (trips.some(r => r.is_below_sfq == 1)) non_repeat_standardFare++;
+            if (trips.some(r =>
+                r.is_below_sfq == 1 && r.bid_driver_phone_no == r.confirmed_driver_phone_no
+            )) non_repeat_standardFare_confirmed++;
+            if (trips.some(r => r.bid_driver_phone_no == r.confirmed_driver_phone_no))
+                non_repeat_overall_confirmed++;
+        });
+
+        // NEW: Standard Fare Trips derived from total trips
+        const non_repeat_standardFare_trip_count = nonRepeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid);
+            return trips.some(r => r.is_below_sfq == 1);
+        }).length;
+
+        const non_repeat_standardFare_confirmed_trip_count = nonRepeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid);
+            return trips.some(r =>
+                r.is_below_sfq == 1 && r.bid_driver_phone_no == r.confirmed_driver_phone_no
+            );
+        }).length;
+
+        const pct_non_repeat =
+            non_repeat_standardFare > 0
+            ? Math.round((non_repeat_standardFare_confirmed / non_repeat_standardFare) * 100)
+            : 0;
+
+        const expected_confirmation_non_repeat =
+            Math.round(nonRepeatBookingIds.length * (pct_non_repeat / 100));
+
+        const drivers_needed_non_repeat_customer = expected_confirmation_non_repeat;
+
+        //--------------------------
+        // TOTAL DRIVER NEEDED + GAP
+        //--------------------------
+        const total_driver_needed =
+            drivers_needed_repeat_customer + drivers_needed_non_repeat_customer;
+
+        let gap = total_driver_needed - a;
+
+        //--------------------------
+        // NEED TO WORK WITH
+        //--------------------------
+        let needToWorkWith = "Balanced";
+        if (gap > 0) needToWorkWith = "Driver";
+        if (gap < 0) needToWorkWith = "Customer";
+
+        //--------------------------
+        // SHORTAGE WHEN CUSTOMER ISSUE
+        //--------------------------
+        let repeat_shortage_of_trip = 0;
+        let non_repeat_shortage_of_trip = 0;
+
+        if (gap < 0) {
+            const absGap = Math.abs(gap);
+
+            repeat_shortage_of_trip =
+                pct_repeat > 0 ? Math.round(absGap / (pct_repeat / 100)) : 0;
+
+            non_repeat_shortage_of_trip =
+                pct_non_repeat > 0 ? Math.round(absGap / (pct_non_repeat / 100)) : 0;
+        }
+
+        //--------------------------
+        // NEW 6 UNIQUE STANDARD FARE COLUMNS
+        //--------------------------
+        const standard_fare_trips_unique = d.standardFare.size;
+
+        const standard_fare_trips_unique_confirmed = d.confirmedStandardFare.size;
+
+        const standard_fare_repeat_customers_unique =
+            repeatBookingIds.filter(bid => d.standardFare.has(bid)).length;
+
+        const standard_fare_non_repeat_customers_unique =
+            nonRepeatBookingIds.filter(bid => d.standardFare.has(bid)).length;
+
+        const standard_fare_repeat_trips_unique_confirmed =
+            repeatBookingIds.filter(bid => d.confirmedStandardFare.has(bid)).length;
+
+        const standard_fare_non_repeat_trips_unique_confirmed =
+            nonRepeatBookingIds.filter(bid => d.confirmedStandardFare.has(bid)).length;
+
+        //--------------------------
+        // FINAL RETURN
+        //--------------------------
+        return {
+            car_type: car,
+            total_trips: d.trips.size,
+            total_bids: d.totalBids,
+            active_drivers: a,
+
+            // Total trips split
+            repeat_customer_total_trips: repeatBookingIds.length,
+            non_repeat_customer_total_trips: nonRepeatBookingIds.length,
+
+            // Confirmed trips split
+            repeat_customer_confirmed_trips: Array.from(d.confirmedTrips)
+                .filter(bid => repeatBookingIds.includes(bid)).length,
+            non_repeat_customer_confirmed_trips: Array.from(d.confirmedTrips)
+                .filter(bid => nonRepeatBookingIds.includes(bid)).length,
+
+            // ORIGINAL METRICS
+            repeat_customer: repeatBookingIds.length,
+            repeat_customer_2plus_bids_6min: repeat_2plus_bids_bookingIds.length,
+            repeat_standardFare,
+            repeat_standardFare_confirmed,
+            repeat_overall_confirmed,
+            standardFare_confirmation_pct_repeat: pct_repeat,
+            expected_confirmation_repeat,
+            drivers_needed_repeat_customer,
+
+            non_repeat_customer: nonRepeatBookingIds.length,
+            non_repeat_customer_2plus_bids_6min: non_repeat_2plus_bids_bookingIds.length,
+            non_repeat_standardFare,
+            non_repeat_standardFare_confirmed,
+            non_repeat_overall_confirmed,
+            standardFare_confirmation_pct_non_repeat: pct_non_repeat,
+            expected_confirmation_non_repeat,
+            drivers_needed_non_repeat_customer,
+
+            // NEW METRICS
+            repeat_standardFare_trip_count,
+            repeat_standardFare_confirmed_trip_count,
+            non_repeat_standardFare_trip_count,
+            non_repeat_standardFare_confirmed_trip_count,
+
+            // NEW 6 UNIQUE COLUMNS
+            standard_fare_trips_unique,
+            standard_fare_repeat_customers_unique,
+            standard_fare_non_repeat_customers_unique,
+            standard_fare_trips_unique_confirmed,
+            standard_fare_repeat_trips_unique_confirmed,
+            standard_fare_non_repeat_trips_unique_confirmed,
+
+            total_driver_needed,
+            gap,
+            needToWorkWith,
+            repeat_shortage_of_trip,
+            non_repeat_shortage_of_trip,
+
+            confirmed_trips: d.confirmedTrips.size,
+            standard_fare: d.standardFare.size,
+            standard_fare_5min: d.standardFare5.size,
+            confirmed_standard_fare: d.confirmedStandardFare.size,
+            confirmed_standard_fare_5min: d.confirmedStandardFare5.size,
+            bids_5min: d.bids5min.size
+        };
+    });
+}
+
+
+        
+// MODIFIED: getDivisions - Active drivers calculated with 5+ bids threshold
+function getDivisions(carType) {
+    const dv = {};
+    reportData.forEach(r => {
+        if (r.car_type !== carType) return;
+        const pDiv = r.pickup_division || 'Unknown',
+              dDiv = r.dropoff_division || 'Unknown',
+              key = pDiv + '→' + dDiv,
+              b = r.booking_id,
+              d = String(r.bid_driver_phone_no || '').trim(),
+              cf = String(r.confirmed_driver_phone_no || '').trim();
+        if (!dv[key]) dv[key] = {
+            pickup: pDiv,
+            dropoff: dDiv,
+            trips: new Set(),
+            driverBids: {},
+            totalBids: 0,
+            confirmedTrips: new Set(),
+            standardFare: new Set(),
+            standardFare5: new Set(),
+            confirmedStandardFare: new Set(),
+            confirmedStandardFare5: new Set(),
+            bids5min: new Set()
+        };
+        dv[key].trips.add(b);
+        dv[key].totalBids++;
+        if (d) {
+            if (!dv[key].driverBids[d]) dv[key].driverBids[d] = 0;
+            dv[key].driverBids[d]++;
+        }
+        if (d && d === cf) dv[key].confirmedTrips.add(b);
+        if (r.is_below_sfq == 1) dv[key].standardFare.add(b);
+        if (r.is_below_sfq == 1 && r.bid_minute < 6) dv[key].standardFare5.add(b);
+        if (d && d === cf && r.is_below_sfq == 1) dv[key].confirmedStandardFare.add(b);
+        if (d && d === cf && r.is_below_sfq == 1 && r.bid_minute < 6) dv[key].confirmedStandardFare5.add(b);
+        if (r.bid_minute < 6) dv[key].bids5min.add(b);
+    });
+
+    return Object.keys(dv).map(key => {
+        const d = dv[key];
+        // Changed threshold from 10 to 5 for division level
+        const a = Object.keys(d.driverBids).filter(x => d.driverBids[x] >= 5).length;
+
+        const repeatBookingIds = Array.from(d.trips).filter(bid => {
+            const trip = reportData.find(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === key);
+            return parseInt(trip?.customer_no_of_trips || 0) > 0;
+        });
+
+        const repeat_2plus_bids_bookingIds = repeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === key);
+            return trips.filter(r => r.bid_minute < 6).length >= 2;
+        });
+
+        let repeat_standardFare = 0, repeat_standardFare_confirmed = 0, repeat_overall_confirmed = 0;
+        repeat_2plus_bids_bookingIds.forEach(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === key);
+            if (trips.some(r => r.is_below_sfq == 1)) repeat_standardFare++;
+            if (trips.some(r => r.is_below_sfq == 1 && r.bid_driver_phone_no == r.confirmed_driver_phone_no))
+                repeat_standardFare_confirmed++;
+            if (trips.some(r => r.bid_driver_phone_no == r.confirmed_driver_phone_no))
+                repeat_overall_confirmed++;
+        });
+
+        const repeat_standardFare_trip_count = repeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === key);
+            return trips.some(r => r.is_below_sfq == 1);
+        }).length;
+
+        const repeat_standardFare_confirmed_trip_count = repeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === key);
+            return trips.some(r => r.is_below_sfq == 1 && r.bid_driver_phone_no == r.confirmed_driver_phone_no);
+        }).length;
+
+        const pct_repeat = repeat_standardFare > 0 ? Math.round((repeat_standardFare_confirmed / repeat_standardFare) * 100) : 0;
+        const expected_confirmation_repeat = Math.round(repeatBookingIds.length * (pct_repeat / 100));
+        const drivers_needed_repeat_customer = expected_confirmation_repeat;
+
+        const nonRepeatBookingIds = Array.from(d.trips).filter(bid => {
+            const trip = reportData.find(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === key);
+            const t = trip?.customer_no_of_trips;
+            return t === 0 || t === null || t === '';
+        });
+
+        const non_repeat_2plus_bids_bookingIds = nonRepeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === key);
+            return trips.filter(r => r.bid_minute < 6).length >= 2;
+        });
+
+        let non_repeat_standardFare = 0, non_repeat_standardFare_confirmed = 0, non_repeat_overall_confirmed = 0;
+        non_repeat_2plus_bids_bookingIds.forEach(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === key);
+            if (trips.some(r => r.is_below_sfq == 1)) non_repeat_standardFare++;
+            if (trips.some(r => r.is_below_sfq == 1 && r.bid_driver_phone_no == r.confirmed_driver_phone_no))
+                non_repeat_standardFare_confirmed++;
+            if (trips.some(r => r.bid_driver_phone_no == r.confirmed_driver_phone_no))
+                non_repeat_overall_confirmed++;
+        });
+
+        const non_repeat_standardFare_trip_count = nonRepeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === key);
+            return trips.some(r => r.is_below_sfq == 1);
+        }).length;
+
+        const non_repeat_standardFare_confirmed_trip_count = nonRepeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === key);
+            return trips.some(r => r.is_below_sfq == 1 && r.bid_driver_phone_no == r.confirmed_driver_phone_no);
+        }).length;
+
+        const pct_non_repeat = non_repeat_standardFare > 0 ? Math.round((non_repeat_standardFare_confirmed / non_repeat_standardFare) * 100) : 0;
+        const expected_confirmation_non_repeat = Math.round(nonRepeatBookingIds.length * (pct_non_repeat / 100));
+        const drivers_needed_non_repeat_customer = expected_confirmation_non_repeat;
+
+        const total_driver_needed = drivers_needed_repeat_customer + drivers_needed_non_repeat_customer;
+        let gap = total_driver_needed - a;
+        let needToWorkWith = "Balanced";
+        if (gap > 0) needToWorkWith = "Driver";
+        if (gap < 0) needToWorkWith = "Customer";
+
+        let repeat_shortage_of_trip = 0, non_repeat_shortage_of_trip = 0;
+        if (gap < 0) {
+            const absGap = Math.abs(gap);
+            repeat_shortage_of_trip = pct_repeat > 0 ? Math.round(absGap / (pct_repeat / 100)) : 0;
+            non_repeat_shortage_of_trip = pct_non_repeat > 0 ? Math.round(absGap / (pct_non_repeat / 100)) : 0;
+        }
+
+        const standard_fare_trips_unique = d.standardFare.size;
+        const standard_fare_trips_unique_confirmed = d.confirmedStandardFare.size;
+        const standard_fare_repeat_customers_unique = repeatBookingIds.filter(bid => d.standardFare.has(bid)).length;
+        const standard_fare_non_repeat_customers_unique = nonRepeatBookingIds.filter(bid => d.standardFare.has(bid)).length;
+        const standard_fare_repeat_trips_unique_confirmed = repeatBookingIds.filter(bid => d.confirmedStandardFare.has(bid)).length;
+        const standard_fare_non_repeat_trips_unique_confirmed = nonRepeatBookingIds.filter(bid => d.confirmedStandardFare.has(bid)).length;
+
+        return {
+            pickup_division: d.pickup,
+            dropoff_division: d.dropoff,
+            route: key,
+            total_trips: d.trips.size,
+            total_bids: d.totalBids,
+            active_drivers: a,
+            repeat_customer_total_trips: repeatBookingIds.length,
+            non_repeat_customer_total_trips: nonRepeatBookingIds.length,
+            repeat_customer_confirmed_trips: Array.from(d.confirmedTrips).filter(bid => repeatBookingIds.includes(bid)).length,
+            non_repeat_customer_confirmed_trips: Array.from(d.confirmedTrips).filter(bid => nonRepeatBookingIds.includes(bid)).length,
+            repeat_customer: repeatBookingIds.length,
+            repeat_customer_2plus_bids_6min: repeat_2plus_bids_bookingIds.length,
+            repeat_standardFare,
+            repeat_standardFare_confirmed,
+            repeat_overall_confirmed,
+            standardFare_confirmation_pct_repeat: pct_repeat,
+            expected_confirmation_repeat,
+            drivers_needed_repeat_customer,
+            non_repeat_customer: nonRepeatBookingIds.length,
+            non_repeat_customer_2plus_bids_6min: non_repeat_2plus_bids_bookingIds.length,
+            non_repeat_standardFare,
+            non_repeat_standardFare_confirmed,
+            non_repeat_overall_confirmed,
+            standardFare_confirmation_pct_non_repeat: pct_non_repeat,
+            expected_confirmation_non_repeat,
+            drivers_needed_non_repeat_customer,
+            repeat_standardFare_trip_count,
+            repeat_standardFare_confirmed_trip_count,
+            non_repeat_standardFare_trip_count,
+            non_repeat_standardFare_confirmed_trip_count,
+            standard_fare_trips_unique,
+            standard_fare_repeat_customers_unique,
+            standard_fare_non_repeat_customers_unique,
+            standard_fare_trips_unique_confirmed,
+            standard_fare_repeat_trips_unique_confirmed,
+            standard_fare_non_repeat_trips_unique_confirmed,
+            total_driver_needed,
+            gap,
+            needToWorkWith,
+            repeat_shortage_of_trip,
+            non_repeat_shortage_of_trip,
+            confirmed_trips: d.confirmedTrips.size,
+            standard_fare: d.standardFare.size,
+            standard_fare_5min: d.standardFare5.size,
+            confirmed_standard_fare: d.confirmedStandardFare.size,
+            confirmed_standard_fare_5min: d.confirmedStandardFare5.size,
+            bids_5min: d.bids5min.size
+        };
+    });
+}
+
+// MODIFIED: getKmScales - Active drivers calculated with 3+ bids threshold
+function getKmScales(carType, division) {
+    const km = {};
+    reportData.forEach(r => {
+        if (r.car_type !== carType) return;
+        const pDiv = r.pickup_division || 'Unknown',
+              dDiv = r.dropoff_division || 'Unknown',
+              route = pDiv + '→' + dDiv;
+        if (route !== division) return;
+        const scale = r.km_scale || 'Unknown',
+              b = r.booking_id,
+              d = String(r.bid_driver_phone_no || '').trim(),
+              cf = String(r.confirmed_driver_phone_no || '').trim();
+        if (!km[scale]) km[scale] = {
+            trips: new Set(),
+            driverBids: {},
+            totalBids: 0,
+            confirmedTrips: new Set(),
+            standardFare: new Set(),
+            standardFare5: new Set(),
+            confirmedStandardFare: new Set(),
+            confirmedStandardFare5: new Set(),
+            bids5min: new Set()
+        };
+        km[scale].trips.add(b);
+        km[scale].totalBids++;
+        if (d) {
+            if (!km[scale].driverBids[d]) km[scale].driverBids[d] = 0;
+            km[scale].driverBids[d]++;
+        }
+        if (d && d === cf) km[scale].confirmedTrips.add(b);
+        if (r.is_below_sfq == 1) km[scale].standardFare.add(b);
+        if (r.is_below_sfq == 1 && r.bid_minute < 6) km[scale].standardFare5.add(b);
+        if (d && d === cf && r.is_below_sfq == 1) km[scale].confirmedStandardFare.add(b);
+        if (d && d === cf && r.is_below_sfq == 1 && r.bid_minute < 6) km[scale].confirmedStandardFare5.add(b);
+        if (r.bid_minute < 6) km[scale].bids5min.add(b);
+    });
+
+    return Object.keys(km).map(scale => {
+        const d = km[scale];
+        // Changed threshold from 10 to 3 for KM scale level
+        const a = Object.keys(d.driverBids).filter(x => d.driverBids[x] >= 3).length;
+
+        const repeatBookingIds = Array.from(d.trips).filter(bid => {
+            const trip = reportData.find(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === division && r.km_scale === scale);
+            return parseInt(trip?.customer_no_of_trips || 0) > 0;
+        });
+
+        const repeat_2plus_bids_bookingIds = repeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === division && r.km_scale === scale);
+            return trips.filter(r => r.bid_minute < 6).length >= 2;
+        });
+
+        let repeat_standardFare = 0, repeat_standardFare_confirmed = 0, repeat_overall_confirmed = 0;
+        repeat_2plus_bids_bookingIds.forEach(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === division && r.km_scale === scale);
+            if (trips.some(r => r.is_below_sfq == 1)) repeat_standardFare++;
+            if (trips.some(r => r.is_below_sfq == 1 && r.bid_driver_phone_no == r.confirmed_driver_phone_no))
+                repeat_standardFare_confirmed++;
+            if (trips.some(r => r.bid_driver_phone_no == r.confirmed_driver_phone_no))
+                repeat_overall_confirmed++;
+        });
+
+        const repeat_standardFare_trip_count = repeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === division && r.km_scale === scale);
+            return trips.some(r => r.is_below_sfq == 1);
+        }).length;
+
+        const repeat_standardFare_confirmed_trip_count = repeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === division && r.km_scale === scale);
+            return trips.some(r => r.is_below_sfq == 1 && r.bid_driver_phone_no == r.confirmed_driver_phone_no);
+        }).length;
+
+        const pct_repeat = repeat_standardFare > 0 ? Math.round((repeat_standardFare_confirmed / repeat_standardFare) * 100) : 0;
+        const expected_confirmation_repeat = Math.round(repeatBookingIds.length * (pct_repeat / 100));
+        const drivers_needed_repeat_customer = expected_confirmation_repeat;
+
+        const nonRepeatBookingIds = Array.from(d.trips).filter(bid => {
+            const trip = reportData.find(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === division && r.km_scale === scale);
+            const t = trip?.customer_no_of_trips;
+            return t === 0 || t === null || t === '';
+        });
+
+        const non_repeat_2plus_bids_bookingIds = nonRepeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === division && r.km_scale === scale);
+            return trips.filter(r => r.bid_minute < 6).length >= 2;
+        });
+
+        let non_repeat_standardFare = 0, non_repeat_standardFare_confirmed = 0, non_repeat_overall_confirmed = 0;
+        non_repeat_2plus_bids_bookingIds.forEach(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === division && r.km_scale === scale);
+            if (trips.some(r => r.is_below_sfq == 1)) non_repeat_standardFare++;
+            if (trips.some(r => r.is_below_sfq == 1 && r.bid_driver_phone_no == r.confirmed_driver_phone_no))
+                non_repeat_standardFare_confirmed++;
+            if (trips.some(r => r.bid_driver_phone_no == r.confirmed_driver_phone_no))
+                non_repeat_overall_confirmed++;
+        });
+
+        const non_repeat_standardFare_trip_count = nonRepeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === division && r.km_scale === scale);
+            return trips.some(r => r.is_below_sfq == 1);
+        }).length;
+
+        const non_repeat_standardFare_confirmed_trip_count = nonRepeatBookingIds.filter(bid => {
+            const trips = reportData.filter(r => r.booking_id === bid && r.car_type === carType && 
+                (r.pickup_division + '→' + r.dropoff_division) === division && r.km_scale === scale);
+            return trips.some(r => r.is_below_sfq == 1 && r.bid_driver_phone_no == r.confirmed_driver_phone_no);
+        }).length;
+
+        const pct_non_repeat = non_repeat_standardFare > 0 ? Math.round((non_repeat_standardFare_confirmed / non_repeat_standardFare) * 100) : 0;
+        const expected_confirmation_non_repeat = Math.round(nonRepeatBookingIds.length * (pct_non_repeat / 100));
+        const drivers_needed_non_repeat_customer = expected_confirmation_non_repeat;
+
+        const total_driver_needed = drivers_needed_repeat_customer + drivers_needed_non_repeat_customer;
+        let gap = total_driver_needed - a;
+        let needToWorkWith = "Balanced";
+        if (gap > 0) needToWorkWith = "Driver";
+        if (gap < 0) needToWorkWith = "Customer";
+
+        let repeat_shortage_of_trip = 0, non_repeat_shortage_of_trip = 0;
+        if (gap < 0) {
+            const absGap = Math.abs(gap);
+            repeat_shortage_of_trip = pct_repeat > 0 ? Math.round(absGap / (pct_repeat / 100)) : 0;
+            non_repeat_shortage_of_trip = pct_non_repeat > 0 ? Math.round(absGap / (pct_non_repeat / 100)) : 0;
+        }
+
+        const standard_fare_trips_unique = d.standardFare.size;
+        const standard_fare_trips_unique_confirmed = d.confirmedStandardFare.size;
+        const standard_fare_repeat_customers_unique = repeatBookingIds.filter(bid => d.standardFare.has(bid)).length;
+        const standard_fare_non_repeat_customers_unique = nonRepeatBookingIds.filter(bid => d.standardFare.has(bid)).length;
+        const standard_fare_repeat_trips_unique_confirmed = repeatBookingIds.filter(bid => d.confirmedStandardFare.has(bid)).length;
+        const standard_fare_non_repeat_trips_unique_confirmed = nonRepeatBookingIds.filter(bid => d.confirmedStandardFare.has(bid)).length;
+
+        return {
+            km_scale: scale,
+            total_trips: d.trips.size,
+            total_bids: d.totalBids,
+            active_drivers: a,
+            repeat_customer_total_trips: repeatBookingIds.length,
+            non_repeat_customer_total_trips: nonRepeatBookingIds.length,
+            repeat_customer_confirmed_trips: Array.from(d.confirmedTrips).filter(bid => repeatBookingIds.includes(bid)).length,
+            non_repeat_customer_confirmed_trips: Array.from(d.confirmedTrips).filter(bid => nonRepeatBookingIds.includes(bid)).length,
+            repeat_customer: repeatBookingIds.length,
+            repeat_customer_2plus_bids_6min: repeat_2plus_bids_bookingIds.length,
+            repeat_standardFare,
+            repeat_standardFare_confirmed,
+            repeat_overall_confirmed,
+            standardFare_confirmation_pct_repeat: pct_repeat,
+            expected_confirmation_repeat,
+            drivers_needed_repeat_customer,
+            non_repeat_customer: nonRepeatBookingIds.length,
+            non_repeat_customer_2plus_bids_6min: non_repeat_2plus_bids_bookingIds.length,
+            non_repeat_standardFare,
+            non_repeat_standardFare_confirmed,
+            non_repeat_overall_confirmed,
+            standardFare_confirmation_pct_non_repeat: pct_non_repeat,
+            expected_confirmation_non_repeat,
+            drivers_needed_non_repeat_customer,
+            repeat_standardFare_trip_count,
+            repeat_standardFare_confirmed_trip_count,
+            non_repeat_standardFare_trip_count,
+            non_repeat_standardFare_confirmed_trip_count,
+            standard_fare_trips_unique,
+            standard_fare_repeat_customers_unique,
+            standard_fare_non_repeat_customers_unique,
+            standard_fare_trips_unique_confirmed,
+            standard_fare_repeat_trips_unique_confirmed,
+            standard_fare_non_repeat_trips_unique_confirmed,
+            total_driver_needed,
+            gap,
+            needToWorkWith,
+            repeat_shortage_of_trip,
+            non_repeat_shortage_of_trip,
+            confirmed_trips: d.confirmedTrips.size,
+            standard_fare: d.standardFare.size,
+            standard_fare_5min: d.standardFare5.size,
+            confirmed_standard_fare: d.confirmedStandardFare.size,
+            confirmed_standard_fare_5min: d.confirmedStandardFare5.size,
+            bids_5min: d.bids5min.size
+        };
+    });
+}
+
+
+function getDrivers(carType,division,kmScale){const db={},dc={},dsf={},dsf5={},dcsf={},dcsf5={};reportData.forEach(r=>{if(r.car_type!==carType||r.km_scale!==kmScale)return;const pDiv=r.pickup_division||'Unknown',dDiv=r.dropoff_division||'Unknown',route=pDiv+'→'+dDiv;if(route!==division)return;const d=String(r.bid_driver_phone_no||'').trim();if(!d)return;if(!db[d])db[d]=new Set();db[d].add(r.booking_id);if(r.is_below_sfq==1){if(!dsf[d])dsf[d]=new Set();dsf[d].add(r.booking_id)}if(r.is_below_sfq==1&&r.bid_minute<5){if(!dsf5[d])dsf5[d]=new Set();dsf5[d].add(r.booking_id)}if(String(r.bid_driver_phone_no||'').trim()===String(r.confirmed_driver_phone_no||'').trim()){if(!dc[d])dc[d]=new Set();dc[d].add(r.booking_id);if(r.is_below_sfq==1){if(!dcsf[d])dcsf[d]=new Set();dcsf[d].add(r.booking_id)}if(r.is_below_sfq==1&&r.bid_minute<5){if(!dcsf5[d])dcsf5[d]=new Set();dcsf5[d].add(r.booking_id)}}});const res=Object.keys(db).map(d=>{const tb=db[d].size,tc=dc[d]?dc[d].size:0,sf=dsf[d]?dsf[d].size:0,sf5=dsf5[d]?dsf5[d].size:0,csf=dcsf[d]?dcsf[d].size:0,csf5=dcsf5[d]?dcsf5[d].size:0;return{driver_phone:d,driver_name:'Unknown',total_bids:tb,standard_fare:sf,standard_fare_5min:sf5,total_confirms:tc,confirmed_standard_fare:csf,confirmed_standard_fare_5min:csf5,confirm_rate:tb>0?((tc/tb)*100).toFixed(2)+'%':'0%'}});res.sort((a,b)=>b.total_bids-a.total_bids);return res}
+        function getDetails(driverPhone,carType,division,kmScale){const res=[],seen=new Set(),td=String(driverPhone).trim();reportData.forEach(r=>{if(r.car_type!==carType||r.km_scale!==kmScale)return;const pDiv=r.pickup_division||'Unknown',dDiv=r.dropoff_division||'Unknown',route=pDiv+'→'+dDiv;if(route!==division)return;const bd=String(r.bid_driver_phone_no||'').trim();if(bd!==td)return;const uk=`${r.booking_id}_${r.bid_minute}_${r.is_below_sfq}`;if(seen.has(uk))return;seen.add(uk);res.push({booking_id:r.booking_id,bid_minute:parseFloat(r.bid_minute),is_below_sfq:r.is_below_sfq==1?'Yes':'No',confirmed:r.bid_driver_phone_no===r.confirmed_driver_phone_no?'Yes':'No',pickup_location:r.pickup_district||'N/A',dropoff_location:r.dropoff_district||'N/A',standard_fare:r.adjusted_avg_per_km||'N/A',bid_fare:r.bid_per_km_fare||'N/A',car_type:r.car_type||'Unknown',driver_phone:bd,confirmed_driver:r.confirmed_driver_phone_no})});return res}
+        function getBidTimeHeatmap(carType,division,kmScale){const hm={},tripCountPerHour={};for(let h=0;h<24;h++){hm[h]={};tripCountPerHour[h]=new Set()}reportData.forEach(r=>{if(r.car_type!==carType||r.km_scale!==kmScale)return;const pDiv=r.pickup_division||'Unknown',dDiv=r.dropoff_division||'Unknown',route=pDiv+'→'+dDiv;if(route!==division)return;const h=parseInt(r.hour_slot),m=parseFloat(r.bid_minute);if(isNaN(h)||isNaN(m))return;if(h<0||h>23||m<0||m>59)return;if(!hm[h][m])hm[h][m]=0;hm[h][m]++;if(r.booking_id)tripCountPerHour[h].add(r.booking_id)});const res=[];for(let h=0;h<24;h++){const row={hour:h<10?'0'+h+':00':h+':00',trip_requests:tripCountPerHour[h].size};for(let m=0;m<60;m++){row['min_'+m]=hm[h][m]||0}res.push(row)}return res}
+
+
+// MODIFIED: showBidHeatmap - Added enableToggle parameter
+function showBidHeatmap(carType,division,kmScale){
+    const hd=getBidTimeHeatmap(carType,division,kmScale),
+          cols=[{data:'trip_requests',title:'Trip Requests'},{data:'hour',title:'Hour'}];
+    
+    for(let m=0;m<60;m++){
+        cols.push({
+            data:'min_'+m,
+            title:''+m,
+            createdCell:function(td,cd){
+                const v=cd||0;
+                if(v===0)$(td).css('background-color','#f8f9fa').text('-');
+                else if(v<=2)$(td).css('background-color','#d1ecf1').css('font-weight','bold');
+                else if(v<=5)$(td).css('background-color','#b8daff').css('font-weight','bold');
+                else if(v<=10)$(td).css('background-color','#80bdff').css('font-weight','bold').css('color','#fff');
+                else $(td).css('background-color','#0d6efd').css('font-weight','bold').css('color','#fff')
+            }
+        })
+    }
+    
+    navigationStack.push({
+        label:'Bid Time Heatmap',
+        data:hd,
+        columns:cols,
+        title:'🕐 Bid Time Heatmap - '+carType+' - '+division+' - '+kmScale,
+        rowClick:null,
+        cellClick:null,
+        enableToggle:false
+    });
+    
+    var li=navigationStack[navigationStack.length-1];
+    showTable(li.data,li.columns,li.title,li.rowClick,li.cellClick,li.enableToggle);
+    updateBread();
+}        
+
+
+
+
+        function updateBread(){var b=$('#breadcrumb');b.html('<li class="breadcrumb-item"><a href="#" onclick="backToDashboard()">Dashboard</a></li>');navigationStack.forEach((item,i)=>{if(i===navigationStack.length-1)b.append('<li class="breadcrumb-item active">'+item.label+'</li>');else b.append('<li class="breadcrumb-item"><a href="#" onclick="navToLevel('+i+')">'+item.label+'</a></li>')})}
+
+        function navToLevel(i){
+    navigationStack = navigationStack.slice(0, i + 1);
+    var item = navigationStack[i];
+    
+    if(currentTable){
+        currentTable.destroy();
+        $('#detailTable').closest('.table-responsive').html(`<table id="detailTable" class="table table-bordered table-striped display" style="width:100%"></table>`);
+        currentTable = null;
+    }
+    
+    showTable(item.data, item.columns, item.title, item.rowClick, item.cellClick, item.enableToggle);
+    updateBread();
+}
+        
+// NEW: Column toggle functions
+// OPTIMIZED: Column toggle functions with hardcoded column names for better performance
+function createColumnToggles(columns) {
+    const container = $('#columnToggles');
+    
+    // Hardcoded column names for better performance
+    const allColumns = [
+        'Car Type', 'Pickup Division', 'Dropoff Division', 'Route', 'KM Scale',
+        'Total Trips', 'Repeat Customer Total Trips', 'Non-Repeat Customer Total Trips',
+        'Standard Fare Trips (Unique)', 'Standard Fare Repeat Customers (Unique)', 
+        'Standard Fare Non-Repeat Customers (Unique)', 'Standard Fare Trips (Unique) Confirmed',
+        'Std Fare Repeat Trips (Unique) Confirmed', 'Std Fare Non-Repeat Trips (Unique) Confirmed',
+        'Confirmed Trips', 'Repeat Customer Confirmed Trips', 'Non-Repeat Customer Confirmed Trips',
+        '5 Minutes Bid', 'Total Bids', 'Active Drivers (10+ Bids)',
+        'Repeat Customers', 'Repeat Customer (2+ Bids <6min)', 'Repeat Customer - Standard Fare',
+        'Repeat Customer - Std Fare Confirmed', 'Std Fare Confirmation % (Repeat)',
+        'Expected Confirmation (Repeat)', 'Driver Needed (Repeat)',
+        'Repeat Customer - Std Fare Trips from Total Trips',
+        'Repeat Customer - Std Fare Confirmed Trips from Total Trips',
+        'Non-Repeat Customers', 'Non-Repeat (2+ Bids <6min)', 'Non-Repeat - Standard Fare',
+        'Non-Repeat - Std Fare Confirmed', 'Std Fare Confirmation % (Non-Repeat)',
+        'Expected Confirmation (Non-Repeat)', 'Driver Needed (Non-Repeat)',
+        'Non-Repeat Customer - Std Fare Trips from Total Trips',
+        'Non-Repeat Customer - Std Fare Confirmed Trips from Total Trips',
+        'Total Driver Needed', 'Gap (Driver Needed - Active Drivers)', 'Need To Work With',
+        'Shortage of Trip (Repeat)', 'Shortage of Trip (Non-Repeat)'
+    ];
+    
+    // Build HTML string in one go
+    let html = '';
+    columns.forEach((col, idx) => {
+        const colName = col.title || col.data;
+        const isVisible = columnVisibility[colName] !== false;
+        const checked = isVisible ? 'checked' : '';
+        
+        html += `<div class="column-toggle-item">
+            <input type="checkbox" id="col_${idx}" ${checked} data-col-idx="${idx}" data-col-name="${colName}">
+            <label for="col_${idx}">${colName}</label>
+        </div>`;
+    });
+    
+    container.html(html);
+    
+    // Use event delegation for better performance
+    container.off('change').on('change', 'input[type="checkbox"]', function() {
+        const idx = parseInt($(this).data('col-idx'));
+        const colName = $(this).data('col-name');
+        const isChecked = this.checked;
+        
+        columnVisibility[colName] = isChecked;
+        if (currentTable) {
+            currentTable.column(idx).visible(isChecked);
+        }
+    });
+}
+
+function toggleAllColumns(show) {
+    if (!currentTable) return;
+    
+    // Use visibility() for batch operation instead of column by column
+    const columnIndices = [];
+    const visibilityArray = [];
+    
+    currentTable.columns().every(function(idx) {
+        columnIndices.push(idx);
+        visibilityArray.push(show);
+        
+        const colName = currentTable.settings()[0].aoColumns[idx].sTitle;
+        columnVisibility[colName] = show;
+    });
+    
+    // Batch update visibility
+    currentTable.columns(columnIndices).visible(show, false);
+    currentTable.draw(false); // Redraw without resetting pagination
+    
+    // Update checkboxes
+    $('#columnToggles input[type="checkbox"]').prop('checked', show);
+}
+
+function toggleDefaultColumns() {
+    if (!currentTable) return;
+    
+    const defaultVisible = [
+        'Car Type', 'Pickup Division', 'Dropoff Division', 'Route', 'KM Scale',
+        'Total Trips', 'Confirmed Trips', 'Repeat Customer Confirmed Trips', 
+        'Non-Repeat Customer Confirmed Trips', 'Total Bids', 'Active Drivers (10+ Bids)',
+        'Expected Confirmation (Repeat)', 'Expected Confirmation (Non-Repeat)',
+        'Total Driver Needed', 'Gap (Driver Needed - Active Drivers)', 
+        'Need To Work With', 'Shortage of Trip (Repeat)', 'Shortage of Trip (Non-Repeat)'
+    ];
+    
+    // Clear existing visibility state
+    columnVisibility = {};
+    
+    const settings = currentTable.settings()[0];
+    
+    currentTable.columns().every(function(idx) {
+        const colName = settings.aoColumns[idx].sTitle;
+        const shouldShow = defaultVisible.includes(colName);
+        
+        // Set visibility
+        columnVisibility[colName] = shouldShow;
+        this.visible(shouldShow, false);
+        
+        // Update checkbox
+        $('#col_' + idx).prop('checked', shouldShow);
+    });
+    
+    // Redraw table once after all changes
+    currentTable.columns.adjust().draw(false);
+}
+
+// OPTIMIZED: showTable with reduced DOM operations
+function showTable(data, cols, title, rClick, cellClick, enableToggle){
+    const ld = JSON.parse(JSON.stringify(data || []));
+    const lc = [...(cols || [])];
+    
+    $('#detailTitle').text(title);
+    
+    // Toggle column container visibility
+    $('#columnToggleContainer').toggle(enableToggle !== false);
+    
+    if(currentTable){
+        currentTable.destroy();
+        currentTable = null;
+    }
+    
+    // Clear and recreate table
+    const tc = $('#singleTableView .table-responsive');
+    tc.html('<table id="detailTable" class="table table-bordered table-striped display" style="width:100%"></table>');
+    
+    // Create column toggles if needed
+    if (enableToggle !== false) {
+        createColumnToggles(lc);
+    }
+    
+    setTimeout(() => {
+        currentTable = $('#detailTable').DataTable({
+            data: ld,
+            columns: lc.map((col) => {
+                const colName = col.title || col.data;
+                return {...col, visible: columnVisibility[colName] !== false};
+            }),
+            pageLength: 25,
+            order: [[0, 'asc']],
+            destroy: true,
+            deferRender: true, // Improve performance for large datasets
+            stateSave: false // Disable state saving for better performance
+        });
+        
+        if(rClick){
+            $('#detailTable tbody').off('click', 'tr').on('click', 'tr', function(e){
+                const clickedCell = $(e.target).closest('td');
+                const clickedCellIdx = clickedCell.index();
+                const rd = currentTable.row(this).data();
+                if(!rd) return;
+                
+                // Find the actual column index
+                const visibleColumns = currentTable.columns().visible();
+                let actualColumnIdx = 0;
+                let visibleCount = 0;
+                
+                for(let i = 0; i < visibleColumns.length; i++){
+                    if(visibleColumns[i]){
+                        if(visibleCount === clickedCellIdx){
+                            actualColumnIdx = i;
+                            break;
+                        }
+                        visibleCount++;
+                    }
+                }
+                
+                // Check if Total Bids column was clicked
+                const clickedColumnTitle = lc[actualColumnIdx]?.title;
+                if (clickedColumnTitle === 'Total Bids' && cellClick) {
+                    cellClick(rd);
+                    return;
+                }
+                
+                rClick(rd);
+            });
+        }
+    }, 50); // Reduced timeout for faster rendering
+}
+
+function getStdCols(labelField, labelTitle, enableBidHeatmap) {
+    return [
+        { data: labelField, title: labelTitle, createdCell: td => $(td).css({'cursor':'pointer','color':'#0d6efd','font-weight':'bold'}) },
+
+        // TOTAL TRIPS
+        { data: 'total_trips', title: 'Total Trips', createdCell: td => $(td).css({'cursor':'pointer','color':'#0d6efd'}) },
+        { data: 'repeat_customer_total_trips', title: 'Repeat Customer Total Trips', createdCell: td => $(td).css({'cursor':'pointer','color':'#0d6efd'}) },
+        { data: 'non_repeat_customer_total_trips', title: 'Non-Repeat Customer Total Trips', createdCell: td => $(td).css({'cursor':'pointer','color':'#0d6efd'}) },
+
+        // --------------------------------------------------------------------
+        // EXACT 6 NEW COLUMNS: Standard Fare Unique Trips (side-by-side)
+        // --------------------------------------------------------------------
+        { data: 'standard_fare_trips_unique', title: 'Standard Fare Trips (Unique)', createdCell: td => $(td).css({'cursor':'pointer','color':'#0d6efd'}) },
+        { data: 'standard_fare_repeat_customers_unique', title: 'Standard Fare Repeat Customers (Unique)', createdCell: td => $(td).css({'cursor':'pointer','color':'#0d6efd'}) },
+        { data: 'standard_fare_non_repeat_customers_unique', title: 'Standard Fare Non-Repeat Customers (Unique)', createdCell: td => $(td).css({'cursor':'pointer','color':'#0d6efd'}) },
+        { data: 'standard_fare_trips_unique_confirmed', title: 'Standard Fare Trips (Unique) Confirmed', createdCell: td => $(td).css({'color':'#198754','font-weight':'bold'}) },
+        { data: 'standard_fare_repeat_trips_unique_confirmed', title: 'Std Fare Repeat Trips (Unique) Confirmed', createdCell: td => $(td).css({'color':'#198754','font-weight':'bold'}) },
+        { data: 'standard_fare_non_repeat_trips_unique_confirmed', title: 'Std Fare Non-Repeat Trips (Unique) Confirmed', createdCell: td => $(td).css({'color':'#198754','font-weight':'bold'}) },
+
+        // CONFIRMED TRIPS
+        { data: 'confirmed_trips', title: 'Confirmed Trips', createdCell: td => $(td).css({'color':'#198754','font-weight':'bold'}) },
+        { data: 'repeat_customer_confirmed_trips', title: 'Repeat Customer Confirmed Trips', createdCell: td => $(td).css({'color':'#0d6efd','font-weight':'bold'}) },
+        { data: 'non_repeat_customer_confirmed_trips', title: 'Non-Repeat Customer Confirmed Trips', createdCell: td => $(td).css({'color':'#198754','font-weight':'bold'}) },
+
+        { data: 'bids_5min', title: '5 Minutes Bid', createdCell: td => $(td).css({'cursor':'pointer','color':'#0d6efd'}) },
+
+        { data: 'total_bids', title: 'Total Bids', createdCell: function(td){
+            $(td).css({'cursor':'pointer','color':'#0d6efd'});
+            if(enableBidHeatmap){
+                $(td).css({'background-color':'#fff3cd','font-weight':'bold'})
+                     .attr('title','Click to view bid time heatmap');
+            }
+        }},
+
+        { data: 'active_drivers', title: 'Active Drivers (10+ Bids)', createdCell: td => $(td).css({'cursor':'pointer','color':'#0d6efd','font-weight':'bold'}) },
+
+        // REPEAT BLOCK
+        { data: 'repeat_customer', title: 'Repeat Customers' },
+        { data: 'repeat_customer_2plus_bids_6min', title: 'Repeat Customer (2+ Bids <6min)' },
+        { data: 'repeat_standardFare', title: 'Repeat Customer - Standard Fare' },
+        { data: 'repeat_standardFare_confirmed', title: 'Repeat Customer - Std Fare Confirmed' },
+        { data: 'standardFare_confirmation_pct_repeat', title: 'Std Fare Confirmation % (Repeat)', render: d => d+'%' },
+        { data: 'expected_confirmation_repeat', title: 'Expected Confirmation (Repeat)' },
+        { data: 'drivers_needed_repeat_customer', title: 'Driver Needed (Repeat)' },
+
+        // NEW: Standard Fare Trips from total trips (Repeat)
+        { data: 'repeat_standardFare_trip_count', title: 'Repeat Customer - Std Fare Trips from Total Trips' },
+        { data: 'repeat_standardFare_confirmed_trip_count', title: 'Repeat Customer - Std Fare Confirmed Trips from Total Trips' },
+
+        // NON-REPEAT BLOCK
+        { data: 'non_repeat_customer', title: 'Non-Repeat Customers' },
+        { data: 'non_repeat_customer_2plus_bids_6min', title: 'Non-Repeat (2+ Bids <6min)' },
+        { data: 'non_repeat_standardFare', title: 'Non-Repeat - Standard Fare' },
+        { data: 'non_repeat_standardFare_confirmed', title: 'Non-Repeat - Std Fare Confirmed' },
+        { data: 'standardFare_confirmation_pct_non_repeat', title: 'Std Fare Confirmation % (Non-Repeat)', render: d => d+'%' },
+        { data: 'expected_confirmation_non_repeat', title: 'Expected Confirmation (Non-Repeat)' },
+        { data: 'drivers_needed_non_repeat_customer', title: 'Driver Needed (Non-Repeat)' },
+
+        // NEW: Standard Fare Trips from total trips (Non-Repeat)
+        { data: 'non_repeat_standardFare_trip_count', title: 'Non-Repeat Customer - Std Fare Trips from Total Trips' },
+        { data: 'non_repeat_standardFare_confirmed_trip_count', title: 'Non-Repeat Customer - Std Fare Confirmed Trips from Total Trips' },
+
+        // NEW TOTAL DRIVER NEEDED
+        { data: 'total_driver_needed', title: 'Total Driver Needed', createdCell: td => $(td).css({'cursor':'pointer','color':'#0d6efd','font-weight':'bold'}) },
+
+        // UPDATED GAP
+        { data: 'gap', title: 'Gap (Driver Needed - Active Drivers)', createdCell: function(td, cd){
+            $(td).css('cursor','pointer');
+            if(cd>0) $(td).css({'color':'#dc3545','font-weight':'bold'});
+            else if(cd<0) $(td).css({'color':'#198754'});
+            else $(td).css({'color':'#6c757d'});
+        }},
+
+        // NEW COLUMN: Need To Work With
+        { data: 'needToWorkWith', title: 'Need To Work With', createdCell: td => {
+            $(td).css({'cursor':'pointer','font-weight':'bold'});
+            const val = $(td).text();
+            if (val === 'Driver') $(td).css('color','#dc3545');
+            else if (val === 'Customer') $(td).css('color','#0d6efd');
+            else $(td).css('color','#6c757d');
+        }},
+
+        // NEW COLUMN: Shortage of Trip (Repeat)
+        { data: 'repeat_shortage_of_trip', title: 'Shortage of Trip (Repeat)', render: d => Math.round(d),
+          createdCell: td => $(td).css({'cursor':'pointer','color':'#0d6efd'}) },
+
+        // NEW COLUMN: Shortage of Trip (Non-Repeat)
+        { data: 'non_repeat_shortage_of_trip', title: 'Shortage of Trip (Non-Repeat)', render: d => Math.round(d),
+          createdCell: td => $(td).css({'cursor':'pointer','color':'#198754'}) }
+    ];
+}
+
+
+
+// MODIFIED: drillCarType - Added enableToggle parameter
+function drillCarType(rd){
+    var ct=rd.car_type;
+    navigationStack.push({
+        label:'📊 Drivers Needed by Car Type - Summary',
+        data:getSummary(),
+        columns:getStdCols('car_type','Car Type',false),
+        title:'📊 Drivers Needed by Car Type - Summary',
+        rowClick:function(r){
+            setUTM({source:'analysis',campaign:'driversNeeded',medium:'cartype',content:r.car_type,term:''});
+            drillCarType(r)
+        },
+        cellClick:null,
+        enableToggle:true
+    });
+    
+    var dd=getDivisions(ct);
+    navigationStack.push({
+        label:ct+' - Division',
+        data:dd,
+        columns:[
+            {data:'pickup_division',title:'Pickup Division',createdCell:function(td){$(td).css('cursor','pointer').css('color','#0d6efd').css('font-weight','bold')}},
+            {data:'dropoff_division',title:'Dropoff Division',createdCell:function(td){$(td).css('cursor','pointer').css('color','#0d6efd').css('font-weight','bold')}}
+        ].concat(getStdCols('route','Route',true).slice(1)),
+        title:'📊 '+ct+' by Division',
+        rowClick:function(r){
+            setUTM({source:'analysis',campaign:'driversNeeded',medium:'division',content:ct,term:r.route});
+            drillDivision(r,ct)
+        },
+        cellClick:function(r){showBidHeatmap(ct,r.route,null)},
+        enableToggle:true
+    });
+    
+    if(currentTable){currentTable.destroy();$('#detailTable').empty()}
+    var li=navigationStack[navigationStack.length-1];
+    showTable(li.data,li.columns,li.title,li.rowClick,li.cellClick,li.enableToggle);
+    updateBread();
+}
+
+
+// MODIFIED: drillDivision - Added enableToggle and cellClick for heatmap
+function drillDivision(rd,ct){
+    var div=rd.route,kd=getKmScales(ct,div);
+    navigationStack.push({
+        label:div+' - KM Scale',
+        data:kd,
+        columns:getStdCols('km_scale','KM Scale',true),
+        title:'📊 '+ct+' - '+div+' by KM Scale',
+        rowClick:function(r){
+            setUTM({source:'analysis',campaign:'driversNeeded',medium:'kmscale',content:ct,term:div+'|'+r.km_scale});
+            drillKmScale(r,ct,div)
+        },
+        cellClick:function(r){showBidHeatmap(ct,div,r.km_scale)},
+        enableToggle:true
+    });
+    
+    if(currentTable){currentTable.destroy();$('#detailTable').empty()}
+    var li=navigationStack[navigationStack.length-1];
+    showTable(li.data,li.columns,li.title,li.rowClick,li.cellClick,li.enableToggle);
+    updateBread();
+}
+
+
+// MODIFIED: drillKmScale - Added enableToggle parameter
+function drillKmScale(rd,ct,div){
+    var km=rd.km_scale,drd=getDrivers(ct,div,km);
+    navigationStack.push({
+        label:km+' - Drivers',
+        data:drd,
+        columns:[
+            {data:'driver_phone',title:'Driver Phone',createdCell:function(td){$(td).css('cursor','pointer').css('color','#0d6efd').css('font-weight','bold')}},
+            {data:'driver_name',title:'Driver Name',createdCell:function(td){$(td).css('cursor','pointer').css('color','#0d6efd')}},
+            {data:'total_bids',title:'Total Bids',createdCell:function(td){$(td).css('cursor','pointer').css('color','#0d6efd')}},
+            {data:'standard_fare',title:'Standard Fare',createdCell:function(td){$(td).css('cursor','pointer').css('color','#0d6efd')}},
+            {data:'standard_fare_5min',title:'Standard Fare (5 min)',createdCell:function(td){$(td).css('cursor','pointer').css('color','#0d6efd')}},
+            {data:'total_confirms',title:'Total Confirmed',createdCell:function(td){$(td).css('cursor','pointer').css('color','#0d6efd')}},
+            {data:'confirmed_standard_fare',title:'Confirmed (Standard Fare)',createdCell:function(td){$(td).css('cursor','pointer').css('color','#0d6efd')}},
+            {data:'confirmed_standard_fare_5min',title:'Confirmed (Standard Fare 5 min)',createdCell:function(td){$(td).css('cursor','pointer').css('color','#0d6efd')}},
+            {data:'confirm_rate',title:'Confirm Rate',createdCell:function(td){$(td).css('cursor','pointer').css('color','#0d6efd')}}
+        ],
+        title:'📊 Active Drivers for '+ct+' - '+div+' - '+km+' (10+ Bids)',
+        rowClick:function(r){
+            setUTM({source:'analysis',campaign:'driversNeeded',medium:'driver',content:ct,term:div+'|'+km+'|'+r.driver_phone});
+            drillDriver(r,ct,div,km)
+        },
+        cellClick:null,
+        enableToggle:false
+    });
+    
+    if(currentTable){currentTable.destroy();$('#detailTable').empty()}
+    var li=navigationStack[navigationStack.length-1];
+    showTable(li.data,li.columns,li.title,li.rowClick,li.cellClick,li.enableToggle);
+    updateBread();
+}
+
+
+// MODIFIED: drillDriver - Added enableToggle parameter
+function drillDriver(dr,ct,div,km){
+    var dp=dr.driver_phone,dd=getDetails(dp,ct,div,km);
+    navigationStack.push({
+        label:dr.driver_name+' ('+dp+')',
+        data:dd,
+        columns:[
+            {data:'booking_id',title:'Booking ID'},
+            {data:'bid_minute',title:'Bid Minute'},
+            {data:'is_below_sfq',title:'Standard Fare'},
+            {data:'confirmed',title:'Confirmed'},
+            {data:'pickup_location',title:'Pickup'},
+            {data:'dropoff_location',title:'Dropoff'},
+            {data:'standard_fare',title:'Standard Fare Per KM'},
+            {data:'bid_fare',title:'Bid Fare Per KM'},
+            {data:'driver_phone',title:'Driver Phone No'},
+            {data:'confirmed_driver',title:'Confirmed Driver Phone No'},
+            {data:'car_type',title:'Car Type'}
+        ],
+        title:'📊 Bid Details - '+dr.driver_name,
+        rowClick:null,
+        cellClick:null,
+        enableToggle:false
+    });
+    
+    if(currentTable){currentTable.destroy();$('#detailTable').empty()}
+    var li=navigationStack[navigationStack.length-1];
+    currentTable=$('#detailTable').DataTable({
+        data:li.data,
+        columns:li.columns,
+        pageLength:25,
+        order:[[1,'asc']],
+        destroy:true
+    });
+    updateBread();
+}
+
+
+// MODIFIED: showAnalysis - Added enableToggle parameter
+function showAnalysis(type){
+    setUTM({source:'analysis',campaign:type,medium:'dashboard',content:'',term:''});
+    $('#dashboardView').hide();
+    $('#detailView').show();
+    $('#backBtn').show();
+    navigationStack=[];
+    
+    if(currentTable){currentTable.destroy();$('#detailTable').empty()}
+    
+    var data=getSummary(),
+        title='📊 Drivers Needed by Car Type - Summary',
+        cols=getStdCols('car_type','Car Type',false),
+        rClick=function(rd){
+            setUTM({source:'analysis',campaign:'driversNeeded',medium:'cartype',content:rd.car_type,term:''});
+            drillCarType(rd)
+        };
+    
+    navigationStack.push({
+        label:title,
+        data:data,
+        columns:cols,
+        title:title,
+        rowClick:rClick,
+        cellClick:null,
+        enableToggle:true
+    });
+    
+    showTable(data,cols,title,rClick,null,true);
+    updateBread();
+}
+
+
+// MODIFIED: backToDashboard - Hide column toggle container
+function backToDashboard(){
+    clearUTM();
+    $('#detailView').hide();
+    $('#dashboardView').show();
+    $('#backBtn').hide();
+    $('#columnToggleContainer').hide();
+    navigationStack=[];
+    if(currentTable){currentTable.destroy();$('#detailTable').empty()}
+}
+
+// MODIFIED: Back button click handler - Added enableToggle parameter
+$('#backBtn').click(function(){
+    if(navigationStack.length>1){
+        navigationStack.pop();
+        var pi=navigationStack[navigationStack.length-1];
+        if(currentTable){currentTable.destroy();$('#detailTable').empty()}
+        showTable(pi.data,pi.columns,pi.title,pi.rowClick,pi.cellClick,pi.enableToggle);
+        updateBread();
+    } else {
+        backToDashboard();
+    }
+});
+
+    </script>
+</body>
+</html>

@@ -152,6 +152,125 @@
     </tbody>
 </table>
 
+<!-- Promo Code Summary Table -->
+<h2>📋 Promo Code Summary</h2>
+<table>
+    <thead>
+        <tr>
+            <th>Promo Code</th>
+            <th>Trip Request</th>
+            <th>Confirmed</th>
+            <th>Confirmed %</th>
+            <th>Completed</th>
+            <th>Completed %</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for promo in promo_rows %}
+        <tr>
+            <td>{{ promo.promo_code }}</td>
+            <td>{{ promo.trip_request }}</td>
+            <td>{{ promo.confirmed }}</td>
+            <td>{{ promo.confirmed_pct }}</td>
+            <td>{{ promo.completed }}</td>
+            <td>{{ promo.completed_pct }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+
+<!-- Bid Number / Cancellation Time Summary -->
+
+
+<h2>Cancelled Trips Heatmap by Bid Number & Minutes</h2>
+
+<div class="heatmap-wrapper">
+    <table class="heatmap-table">
+        <thead>
+            <tr>
+                <th class="freeze-col">Bid Number</th>
+                <th class="freeze-col">Trip Request</th>
+                {% for m in minute_columns %}
+                    <th>{{ m }}</th>
+                {% endfor %}
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in heatmap_data %}
+            <tr>
+                <td class="freeze-col">{{ row.bid }}</td>
+                <td class="freeze-col">{{ row.trip_request }}</td>
+                {% for count in row.counts %}
+                    <td>{{ count }}</td>
+                {% endfor %}
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<style>
+/* Wrapper to allow horizontal scroll */
+.heatmap-wrapper {
+    overflow-x: auto;
+    max-width: 100%;
+    border: 1px solid #ccc;
+}
+
+/* Basic table styling */
+.heatmap-table {
+    border-collapse: collapse;
+    width: max-content; /* allows table to expand horizontally */
+    min-width: 100%;
+}
+
+.heatmap-table th, .heatmap-table td {
+    border: 1px solid #ddd;
+    text-align: center;
+    padding: 5px;
+    min-width: 30px;
+}
+
+/* Freeze first two columns */
+.freeze-col {
+    position: sticky;
+    left: 0;
+    background-color: #f9f9f9;
+    z-index: 2;
+}
+
+/* Make second frozen column above first */
+.freeze-col:nth-child(2) {
+    left: 70px; /* adjust according to first column width */
+    z-index: 2;
+}
+
+/* Header row sticky */
+.heatmap-table thead th {
+    position: sticky;
+    top: 0;
+    background-color: #f1f1f1;
+    z-index: 3;
+}
+</style>
+
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+    const rows = document.querySelectorAll(".heatmap-table tbody tr");
+    rows.forEach(row => {
+        row.querySelectorAll("td").forEach((td, idx) => {
+            if(idx > 1){ // skip first two frozen columns
+                const count = parseInt(td.textContent);
+                if(count > 0){
+                    const alpha = Math.min(count/10, 1); // adjust scaling
+                    td.style.backgroundColor = `rgba(255,0,0,${alpha})`;
+                }
+            }
+        });
+    });
+});
+</script>
+
 
 
 <script>

@@ -25,6 +25,11 @@ urlpatterns = [
     path('accounts/login/', views.login_view, name='login'),
     path('non_confirmed_live5min_flagged/<name>/<upazila>/', views.algorithm_view, name='algorithm_view'),
     path('non_confirmed_live5min_flagged/<name>/', views.non_confirmed_live5min_flagged_view, name='non_confirmed_live5min_flagged_view'),
+    path('a/<name>/<division>/<district>/<upazila>/', views.algorithm_report_view, name='algorithm_report_view'),
+    path('a/<name>/', views.algorithm_report_view_whole, name='algorithm_report_view_whole'),
+
+ #   path('trip_report/<date>/kpireport/', views.kpireporthome, name='kpireporthome'),
+    
     
     path('logout/', views.logout_view, name='logout'),
 ]
