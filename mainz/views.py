@@ -708,7 +708,7 @@ from .models import TripDataUpload
 
 
 @login_required
-def algorithm_view(request, name, upazila):
+def algorithm_view(request, name, division, district, upazila):
     # === Load required files ===
     required_types = ['Location', 'Bid', 'Trip', 'Driver']
     files = {}
@@ -821,19 +821,20 @@ def algorithm_view(request, name, upazila):
 
     def find_admin_info(lon, lat):
         if pd.isna(lon) or pd.isna(lat):
-            return {"district": "", "upazila": ""}
+            return {"division": "", "district": "", "upazila": ""}
         try:
             point = Point(float(lon), float(lat))
         except (ValueError, TypeError):
-            return {"district": "", "upazila": ""}
+            return {"division": "", "district": "", "upazila": ""}
         for pos in idx.intersection((point.x, point.y, point.x, point.y)):
             geom, props = features[pos]
             if geom.contains(point):
                 return {
+                    "division": props.get("NAME_1", ""),
                     "district": props.get("NAME_2", ""),
                     "upazila": props.get("NAME_3", "")
                 }
-        return {"district": "", "upazila": ""}
+        return {"division": "", "district": "", "upazila": ""}
 
     # === Map driver and pickup coordinates ===
     mapped_rows = []
@@ -841,8 +842,10 @@ def algorithm_view(request, name, upazila):
         driver_loc = find_admin_info(row.get('driver_long'), row.get('driver_lat'))
         pickup_loc = find_admin_info(row.get('pickup_long'), row.get('pickup_lat'))
         row_dict = row.to_dict()
+        row_dict['driver_division'] = driver_loc['division']
         row_dict['driver_district'] = driver_loc['district']
         row_dict['driver_upazila'] = driver_loc['upazila']
+        row_dict['pickup_division'] = pickup_loc['division']
         row_dict['pickup_district'] = pickup_loc['district']
         row_dict['pickup_upazila'] = pickup_loc['upazila']
         mapped_rows.append(row_dict)
@@ -851,9 +854,17 @@ def algorithm_view(request, name, upazila):
     if mapped_df.empty:
         return render(request, 'tripdata/algorithm.html', {'error': 'No valid mapped coordinates found.'})
 
-    # === Normalize upazila names ===
+    # === Normalize division, district, and upazila names ===
+    utm_division_norm = division.strip().replace(" ", "").lower()
+    utm_district_norm = district.strip().replace(" ", "").lower()
     utm_upazila_norm = upazila.strip().replace(" ", "").lower()
+    
+    mapped_df['driver_division_norm'] = mapped_df['driver_division'].astype(str).str.strip().str.replace(" ", "").str.lower()
+    mapped_df['driver_district_norm'] = mapped_df['driver_district'].astype(str).str.strip().str.replace(" ", "").str.lower()
     mapped_df['driver_upazila_norm'] = mapped_df['driver_upazila'].astype(str).str.strip().str.replace(" ", "").str.lower()
+    
+    mapped_df['pickup_division_norm'] = mapped_df['pickup_division'].astype(str).str.strip().str.replace(" ", "").str.lower()
+    mapped_df['pickup_district_norm'] = mapped_df['pickup_district'].astype(str).str.strip().str.replace(" ", "").str.lower()
     mapped_df['pickup_upazila_norm'] = mapped_df['pickup_upazila'].astype(str).str.strip().str.replace(" ", "").str.lower()
 
     # === Validate drivers against Bid file before counting ===
@@ -861,7 +872,11 @@ def algorithm_view(request, name, upazila):
     mapped_df = mapped_df[mapped_df['mobile'].astype(str).isin(valid_drivers)]
 
     # === Global Driver-centric Table ===
-    driver_df_filtered = mapped_df[mapped_df['driver_upazila_norm'] == utm_upazila_norm]
+    driver_df_filtered = mapped_df[
+        (mapped_df['driver_division_norm'] == utm_division_norm) &
+        (mapped_df['driver_district_norm'] == utm_district_norm) &
+        (mapped_df['driver_upazila_norm'] == utm_upazila_norm)
+    ]
     driver_total_unique = driver_df_filtered['mobile'].nunique()
     driver_group = (
         driver_df_filtered.groupby(['pickup_district', 'pickup_upazila'])
@@ -876,7 +891,11 @@ def algorithm_view(request, name, upazila):
     driver_group['order'] = range(1, len(driver_group) + 1)
 
     # === Global Pickup-centric Table ===
-    pickup_df_filtered = mapped_df[mapped_df['pickup_upazila_norm'] == utm_upazila_norm]
+    pickup_df_filtered = mapped_df[
+        (mapped_df['pickup_division_norm'] == utm_division_norm) &
+        (mapped_df['pickup_district_norm'] == utm_district_norm) &
+        (mapped_df['pickup_upazila_norm'] == utm_upazila_norm)
+    ]
     zone_wise_unique_drivers = mapped_df.groupby('driver_upazila')['mobile'].nunique().to_dict()
 
     pickup_group = (
@@ -902,7 +921,6 @@ def algorithm_view(request, name, upazila):
     print(mapped_df.columns.tolist())
 
     # === Filter Pallabi drivers ===
-  # Filter mapped_df for Pallabi drivers
     # 1️⃣ Filter mapped_df for Pallabi drivers
     pallabi_df = mapped_df[mapped_df['driver_upazila_norm'] == 'pallabi']
 
@@ -945,14 +963,18 @@ def algorithm_view(request, name, upazila):
     print("Pallabi drivers per car type and missing in Bid:")
     print(missing_drivers_summary[['driver_upazila', 'car_type', 'total_unique_drivers', 'missing_in_bid', 'driver_upazila_car_type']])
 
-    # === Car Type Tables (unchanged) ===
+    # === Car Type Tables ===
     car_type_values = mapped_df['car_type'].dropna().unique()
     car_type_tables = []
 
     for ctype in car_type_values:
         df_ct = mapped_df[mapped_df['car_type'] == ctype]
 
-        driver_df_ct = df_ct[df_ct['driver_upazila_norm'] == utm_upazila_norm]
+        driver_df_ct = df_ct[
+            (df_ct['driver_division_norm'] == utm_division_norm) &
+            (df_ct['driver_district_norm'] == utm_district_norm) &
+            (df_ct['driver_upazila_norm'] == utm_upazila_norm)
+        ]
         driver_total_unique_ct = driver_df_ct['mobile'].nunique()
         driver_group_ct = (
             driver_df_ct.groupby(['pickup_district', 'pickup_upazila'])
@@ -966,7 +988,11 @@ def algorithm_view(request, name, upazila):
         driver_group_ct = driver_group_ct.sort_values(by=['unique_drivers', 'bid_count'], ascending=[False, False])
         driver_group_ct['order'] = range(1, len(driver_group_ct) + 1)
 
-        pickup_df_ct = df_ct[df_ct['pickup_upazila_norm'] == utm_upazila_norm]
+        pickup_df_ct = df_ct[
+            (df_ct['pickup_division_norm'] == utm_division_norm) &
+            (df_ct['pickup_district_norm'] == utm_district_norm) &
+            (df_ct['pickup_upazila_norm'] == utm_upazila_norm)
+        ]
         zone_wise_unique_drivers_ct = df_ct.groupby('driver_upazila')['mobile'].nunique().to_dict()
 
         pickup_group_ct = (
@@ -1007,7 +1033,6 @@ def algorithm_view(request, name, upazila):
         'upazila': upazila,
         'name': name,
     })
-
 
 
 
@@ -2232,7 +2257,7 @@ def kpireporthome(request, date):
 
     # --- Context for template ---
     context = {
-        "title": f"KPI Slideshow - {date}",
+        "title": f"KPI Report - {date}",
         "page_number": 1,
         "total_pages": 1,
         "kpi_rows": kpi_rows,

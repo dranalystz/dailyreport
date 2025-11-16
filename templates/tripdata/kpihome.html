@@ -2,86 +2,51 @@
 <html>
 <head>
     <title>{{ title }}</title>
+    <style>
+        table {
+            border-collapse: collapse;
+            width: 100%;
+        }
+        th, td {
+            border: 1px solid #333;
+            padding: 5px;
+            text-align: center;
+        }
+        th {
+            background-color: #f2f2f2;
+        }
+    </style>
 </head>
 <body>
 
-{% if page_number == 1 %}
-    <!-- First slide: KPI summary table -->
-    <h2>{{ title }}</h2>
+<h2>{{ title }}</h2>
 
-    <table border="1" cellpadding="5" cellspacing="0">
-        <thead>
-            <tr>
-                <th>KPI</th>
-                <th>Target</th>
-                <th>Achieved</th>
-                <th>Achieved%</th>
-                <th>Monthly Target Achievement</th>
-                <th>Monthly Target</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for row in kpi_rows %}
-            <tr>
-                <td>{{ row.KPI }}</td>
-                <td>{{ row.Target }}</td>
-                <td>{{ row.Achieved }}</td>
-                <td>{{ row.Achieved_percent }}</td>
-                <td>{{ row.Monthly_Target_Achievement }}</td>
-                <td>{{ row.Monthly_Target }}</td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
+<!-- KPI summary table -->
+<table>
+    <thead>
+        <tr>
+            <th>KPI</th>
+            <th>Target</th>
+            <th>Achieved</th>
+            <th>Achieved%</th>
+            <th>Monthly Target Achievement</th>
+            <th>Monthly Target</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for row in kpi_rows %}
+        <tr>
+            <td>{{ row.KPI }}</td>
+            <td>{{ row.Target }}</td>
+            <td>{{ row.Achieved }}</td>
+            <td>{{ row.Achieved_percent }}</td>
+            <td>{{ row.Monthly_Target_Achievement }}</td>
+            <td>{{ row.Monthly_Target }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
 
-    <p>Visible file types: {{ visible_file_type_count }}</p>
-
-    <!-- Navigation -->
-    <div>
-        <a href="#" style="pointer-events: none; color: grey;">Back</a>
-        <a href="?page=2">Next</a>
-    </div>
-
-    <p>Page 1</p>
-
-{% else %}
-    <!-- Subsequent slides: dynamic Excel rows -->
-    <h2>{{ title }}</h2>
-
-    <table border="1" cellpadding="5" cellspacing="0">
-        <thead>
-            <tr>
-                {% for key in page_obj.object_list.0.keys %}
-                    <th>{{ key }}</th>
-                {% endfor %}
-            </tr>
-        </thead>
-        <tbody>
-            <tr>
-                {% for value in page_obj.object_list.0.values %}
-                    <td>{{ value }}</td>
-                {% endfor %}
-            </tr>
-        </tbody>
-    </table>
-
-    <!-- Navigation -->
-    <div>
-        {% if page_obj.has_previous %}
-            <a href="?page={{ page_obj.previous_page_number }}">Back</a>
-        {% else %}
-            <a href="#" style="pointer-events: none; color: grey;">Back</a>
-        {% endif %}
-
-        {% if page_obj.has_next %}
-            <a href="?page={{ page_obj.next_page_number }}">Next</a>
-        {% else %}
-            <a href="#" style="pointer-events: none; color: grey;">Next</a>
-        {% endif %}
-    </div>
-
-    <p>Page {{ page_number }} of {{ total_pages }}</p>
-{% endif %}
 
 </body>
 </html>
